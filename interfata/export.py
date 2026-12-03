@@ -10,7 +10,7 @@ from . import config
 from .contracte import Planificare
 from .qt import QtGui, QtPrintSupport
 
-ETICHETE_STARE = {"neplanificata": "Planificată", "alocata": "Alocată", "in_traseu": "În traseu", "livrata": "Livrată"}
+ETICHETE_STARE = {"neplanificata": "Neplanificată", "alocata": "Alocată", "in_traseu": "În traseu", "livrata": "Livrată"}
 
 
 def format_durata(secunde: float) -> str:
@@ -20,6 +20,15 @@ def format_durata(secunde: float) -> str:
 
 def format_km(metri: float) -> str:
     return f"{metri / 1000:.1f} km".replace(".", ",")
+
+
+def format_nr(valoare: float, zecimale: int = 1) -> str:
+    """Număr cu virgulă zecimală, ca în română (0,4 · 1,25)."""
+    return f"{valoare:.{zecimale}f}".replace(".", ",")
+
+
+def format_distanta(metri: float) -> str:
+    return f"{metri:.0f} m" if metri < 1000 else format_km(metri)
 
 
 def fisa_html(plan: Planificare) -> str:

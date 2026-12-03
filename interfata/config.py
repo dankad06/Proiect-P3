@@ -15,5 +15,6 @@ TIMP_OPRIRE_S = 120
 URL_OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
 TIMEOUT_METEO_S = 6
 
-# Culorile zonelor, în ordinea A, B, C, ...
-CULORI_ZONE = ["#3fae4a", "#8b5cf6", "#f08a24", "#0ea5e9", "#e2489a", "#a3a32a"]
+# Culorile zonelor, în ordinea A, B, C, ... (paleta de sistem Apple: se deosebesc bine și pentru
+# daltoniști; pentru text, interfața le închide automat până la contrastul cerut).
+CULORI_ZONE = ["#34c759", "#af52de", "#ff9500", "#007aff", "#ff2d55", "#00c7be"]

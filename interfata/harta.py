@@ -1,24 +1,29 @@
 """Harta livrărilor.
 
-Două implementări cu aceeași metodă `afiseaza(depozite, plan)`:
-- HartaInteractiva: Folium (Leaflet) într-un QWebEngineView, cu fundal OpenStreetMap;
-- HartaDesenata: desenată cu QPainter, funcționează offline și fără dependențe în plus.
+Două implementări cu aceeași metodă `afiseaza(depozite, plan, zona_activa)`:
+- HartaInteractiva: Folium (Leaflet) într-un QWebEngineView, cu fundal OpenStreetMap estompat din CSS;
+- HartaDesenata: desenată cu QPainter, funcționează offline. Fundalul ei sunt străzile reale din
+  `baza_date/cache_osm.json` (rețeaua OSM salvată de modulul 1), în stilul unei hărți luminoase.
 `creeaza_harta()` o alege automat pe cea disponibilă.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import tempfile
+import threading
+from html import escape
 from pathlib import Path
 
 from . import config
+from .componente import ACCENT, TEXT, TEXT_2, Lucrator, font_ui
 from .contracte import Depozit, Planificare
-from .qt import QtCore, QtGui, QtSvg, QtWebEngineWidgets, QtWidgets as W
+from .qt import QtCore, QtGui, QtWebEngineWidgets, QtWidgets as W
 
-ASSETS = Path(__file__).parent / "assets"
 Qt = QtCore.Qt
-VERDE = "#2f9e44"
+CACHE_OSM = Path(__file__).resolve().parent.parent / "baza_date" / "cache_osm.json"
+GRI = "#8e8e93"
 
 
 def culoare_zona(index: int) -> str:
@@ -46,7 +51,111 @@ def infasuratoare(puncte: list[tuple[float, float]]) -> list[tuple[float, float]
     return jos[:-1] + sus[:-1]
 
 
+# ------------------------------------------------------------------ străzile OSM
+
+_CATEGORII = {
+    "majora": {"primary", "primary_link", "secondary", "secondary_link", "tertiary", "tertiary_link", "trunk"},
+    "minora": {"residential", "living_street", "unclassified", "service", "road"},
+    "alee": {"footway", "path", "pedestrian", "cycleway", "track", "steps", "bridleway"},
+}
+_strazi: list[tuple[str, list[tuple[float, float]], tuple[float, float, float, float]]] | None = None
+_incarcare = threading.Lock()
+
+
+def strazi_osm() -> list[tuple[str, list[tuple[float, float]], tuple[float, float, float, float]]]:
+    """Străzile din cache-ul modulului 1: (categorie, [(lat, lon), ...], (lat_min, lat_max, lon_min, lon_max)).
+    Listă goală dacă lipsește cache-ul."""
+    global _strazi
+    with _incarcare:  # se poate apela din mai multe fire (cele două hărți offline)
+        if _strazi is None:
+            _strazi = _citeste_strazi()
+    return _strazi
+
+
+def _citeste_strazi():
+    rezultat = []
+    try:
+        date = json.loads(CACHE_OSM.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return rezultat
+    for el in date.get("elements", []):
+        tip = el.get("tags", {}).get("highway")
+        categorie = next((c for c, tipuri in _CATEGORII.items() if tip in tipuri), None)
+        if categorie and len(el.get("geometry", [])) >= 2:
+            puncte = [(pt["lat"], pt["lon"]) for pt in el["geometry"]]
+            lats, lons = [q[0] for q in puncte], [q[1] for q in puncte]
+            rezultat.append((categorie, puncte, (min(lats), max(lats), min(lons), max(lons))))
+    ordine = {"alee": 0, "minora": 1, "majora": 2}
+    rezultat.sort(key=lambda s: ordine[s[0]])
+    return rezultat
+
+
 # ------------------------------------------------------------------ hartă offline
+
+FOND_HARTA = "#f3f2ee"
+
+
+def _deseneaza_strazi(latime, inaltime, dpr, proiecteaza, m_px, vizibil) -> QtGui.QImage:
+    """Străzile OSM într-o imagine. Rulează pe un fir separat (QPainter pe QImage e permis în afara firului UI)."""
+    imagine = QtGui.QImage(max(1, int(latime * dpr)), max(1, int(inaltime * dpr)),
+                           QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+    imagine.setDevicePixelRatio(dpr)
+    imagine.fill(QtGui.QColor(FOND_HARTA))
+    p = QtGui.QPainter(imagine)
+    p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+    strazi = strazi_osm()
+    if strazi:
+        z = min(1.5, max(0.45, 3.2 / max(m_px, 0.1)))  # străzile se subțiază când harta se micșorează
+        # Polilinii separate, nu o singură cale uriașă: conturarea cu linii groase e de ~6 ori mai rapidă.
+        lat0, lat1, lon0, lon1 = vizibil
+        cai = {c: [] for c in _CATEGORII}
+        for categorie, puncte, (la0, la1, lo0, lo1) in strazi:
+            if la1 < lat0 or la0 > lat1 or lo1 < lon0 or lo0 > lon1:
+                continue
+            cai[categorie].append(QtGui.QPolygonF([proiecteaza(*pt) for pt in puncte]))
+        stil = (  # (categorie, culoare, grosime) în ordinea desenării: întâi marginile, apoi umplerea
+            ("alee", "#dbd7cc", 1.1),
+            ("minora", "#d3cfc4", 4.2 * z), ("majora", "#c8c2b3", 7.6 * z),
+            ("minora", "#ffffff", 2.8 * z), ("majora", "#ffffff", 5.8 * z),
+        )
+        for categorie, culoare, grosime in stil:
+            p.setPen(QtGui.QPen(QtGui.QColor(culoare), grosime, Qt.PenStyle.SolidLine,
+                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            for linie in cai[categorie]:
+                p.drawPolyline(linie)
+    else:  # fără cache OSM: un caroiaj discret
+        p.setPen(QtGui.QPen(QtGui.QColor("#e6e4de"), 1))
+        for x in range(0, int(latime), 48):
+            p.drawLine(x, 0, x, int(inaltime))
+        for y in range(0, int(inaltime), 48):
+            p.drawLine(0, y, int(latime), y)
+    p.end()
+    return imagine
+
+
+def _iesire_arc(x: float) -> float:
+    """Easing „out back”: depășește puțin ținta și revine, ca un arc."""
+    x = max(0.0, min(1.0, x))
+    c1 = 1.70158
+    return 1 + (c1 + 1) * (x - 1) ** 3 + c1 * (x - 1) ** 2
+
+
+def _polilinie_partiala(puncte: list[QtCore.QPointF], fractie: float) -> list[QtCore.QPointF]:
+    """Primele `fractie` din lungimea poliliniei (pentru ruta care „se desenează”)."""
+    if fractie >= 1 or len(puncte) < 2:
+        return puncte
+    lungimi = [math.dist((a.x(), a.y()), (b.x(), b.y())) for a, b in zip(puncte, puncte[1:])]
+    ramas = sum(lungimi) * max(0.0, fractie)
+    rezultat = [puncte[0]]
+    for a, b, l in zip(puncte, puncte[1:], lungimi):
+        if ramas >= l:
+            rezultat.append(b)
+            ramas -= l
+        else:
+            t = ramas / l if l else 0
+            rezultat.append(QtCore.QPointF(a.x() + (b.x() - a.x()) * t, a.y() + (b.y() - a.y()) * t))
+            break
+    return rezultat
 
 
 class HartaDesenata(W.QWidget):
@@ -56,17 +165,55 @@ class HartaDesenata(W.QWidget):
         super().__init__()
         self.setMinimumHeight(300)
         self.setSizePolicy(W.QSizePolicy.Policy.Expanding, W.QSizePolicy.Policy.Expanding)
-        self.fundal = QtSvg.QSvgRenderer(str(ASSETS / "harta.svg"))
         self.depozite: list[Depozit] = []
         self.plan: Planificare | None = None
+        self.zona_activa: str | None = None
+        self._zona_veche: str | None = None
+        self._cache_fundal: tuple[tuple, QtGui.QPixmap] | None = None
+        self._cheie_in_lucru = None
+        self._lucrator = None
+        self._vizibil = (0.0, 0.0, 0.0, 0.0)
+        self._opac_strazi = 1.0
+        self._anim_strazi = self._animatie(450, "_opac_strazi")
+        self._semnatura = None
+        # animații: apariția planului (rute care se desenează, opriri care „sar”) și trecerea între zone
+        self._aparitie = 1.0
+        self._selectie = 1.0
+        self._anim_aparitie = self._animatie(1300, "_aparitie")
+        self._anim_selectie = self._animatie(380, "_selectie")
 
-    def afiseaza(self, depozite: list[Depozit], plan: Planificare | None):
-        self.depozite, self.plan = depozite, plan
+    def _animatie(self, durata, atribut):
+        anim = QtCore.QVariantAnimation(self)
+        anim.setDuration(durata)
+        anim.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic if atribut == "_selectie"
+                            else QtCore.QEasingCurve.Type.InOutCubic)
+        anim.valueChanged.connect(lambda v: (setattr(self, atribut, float(v)), self.update()))
+        return anim
+
+    def afiseaza(self, depozite: list[Depozit], plan: Planificare | None, zona_activa: str | None = None):
+        semnatura = (id(plan), tuple((k, id(v)) for k, v in plan.rute.items()), len(plan.zone)) if plan else None
+        plan_nou = semnatura != self._semnatura
+        if zona_activa != self.zona_activa and not plan_nou:
+            self._zona_veche = self.zona_activa
+            self._anim_selectie.stop()
+            self._anim_selectie.setStartValue(0.0)
+            self._anim_selectie.setEndValue(1.0)
+            self._anim_selectie.start()
+        else:
+            self._zona_veche = zona_activa
+            self._selectie = 1.0
+        self.depozite, self.plan, self.zona_activa = depozite, plan, zona_activa
+        if plan_nou and plan is not None and self.isVisible():
+            self._anim_aparitie.stop()
+            self._anim_aparitie.setStartValue(0.0)
+            self._anim_aparitie.setEndValue(1.0)
+            self._anim_aparitie.start()
+        self._semnatura = semnatura
         self.update()
 
     # proiecție simplă echirectangulară, suficientă la scara unui oraș
     def _proiectie(self, puncte):
-        rect = QtCore.QRectF(self.rect()).adjusted(56, 56, -56, -44)
+        rect = QtCore.QRectF(self.rect()).adjusted(70, 70, -70, -56)
         if not puncte:
             puncte = [config.CENTRU_HARTA]
         lat0 = sum(p[0] for p in puncte) / len(puncte)
@@ -82,136 +229,310 @@ class HartaDesenata(W.QWidget):
             return QtCore.QPointF(rect.center().x() + (lon * k - cx) * scara,
                                   rect.center().y() - (lat - cy) * scara)
 
+        # limitele vizibile ale widget-ului, în grade (pentru a nu desena străzile din afara cadrului)
+        x0, x1 = (-rect.center().x()) / scara + cx, (self.width() - rect.center().x()) / scara + cx
+        y0, y1 = cy - (self.height() - rect.center().y()) / scara, cy + rect.center().y() / scara
+        self._vizibil = (y0, y1, x0 / k, x1 / k)
         metri_per_px = 111_320 / scara
-        return proiecteaza, metri_per_px
+        return proiecteaza, metri_per_px, (round(cx, 7), round(cy, 7), round(scara, 3), k)
+
+    def _fundal(self, proiecteaza, m_px, cheie) -> QtGui.QPixmap | None:
+        """Imaginea cu străzi pentru încadrarea curentă. Se desenează pe un fir separat (durează 100–300 ms),
+        iar până atunci rămâne imaginea veche (sau doar culoarea de fond, la prima afișare)."""
+        dpr = self.devicePixelRatioF()
+        cheie = (self.width(), self.height(), dpr, cheie)
+        if self._cache_fundal and self._cache_fundal[0] == cheie:
+            return self._cache_fundal[1]
+        if self._cheie_in_lucru != cheie:
+            self._cheie_in_lucru = cheie
+            lucrator = Lucrator(_deseneaza_strazi, self.width(), self.height(), dpr, proiecteaza, m_px, self._vizibil)
+            lucrator.setAutoDelete(False)
+            lucrator.semnale.gata.connect(lambda imagine, c=cheie: self._fundal_gata(c, imagine))
+            self._lucrator = lucrator
+            QtCore.QThreadPool.globalInstance().start(lucrator)
+        return self._cache_fundal[1] if self._cache_fundal else None
+
+    def _fundal_gata(self, cheie, imagine: QtGui.QImage):
+        if cheie != self._cheie_in_lucru:
+            return  # între timp s-a cerut altă încadrare
+        prima_data = self._cache_fundal is None
+        self._cache_fundal = (cheie, QtGui.QPixmap.fromImage(imagine))
+        if prima_data:  # străzile apar cu un fade-in
+            self._anim_strazi.stop()
+            self._anim_strazi.setStartValue(0.0)
+            self._anim_strazi.setEndValue(1.0)
+            self._anim_strazi.start()
+        self.update()
 
     def paintEvent(self, event):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         forma = QtGui.QPainterPath()
-        forma.addRoundedRect(QtCore.QRectF(self.rect()), 14, 14)
+        forma.addRoundedRect(QtCore.QRectF(self.rect()), 17, 17)
         p.setClipPath(forma)
-
-        size = self.fundal.viewBoxF().size()
-        size.scale(QtCore.QSizeF(self.size()), Qt.AspectRatioMode.KeepAspectRatioByExpanding)
-        r = QtCore.QRectF(QtCore.QPointF(), size)
-        r.moveCenter(QtCore.QRectF(self.rect()).center())
-        p.setOpacity(0.75)
-        self.fundal.render(p, r)
-        p.setOpacity(1)
 
         plan = self.plan
         if plan:
             puncte = [(plan.depozit.lat, plan.depozit.lon)] + [(c.lat, c.lon) for c in plan.comenzi]
         else:
             puncte = [(d.lat, d.lon) for d in self.depozite]
-        proiecteaza, m_px = self._proiectie(puncte)
+        proiecteaza, m_px, cheie = self._proiectie(puncte)
+        p.fillRect(self.rect(), QtGui.QColor(FOND_HARTA))
+        fundal = self._fundal(proiecteaza, m_px, cheie)
+        if fundal is not None:
+            p.setOpacity(self._opac_strazi)
+            p.drawPixmap(0, 0, fundal)
+            p.setOpacity(1.0)
+        ocupate: list[QtCore.QRectF] = []  # dreptunghiurile etichetelor deja puse, ca să nu se suprapună
 
         if plan:
             comenzi = {c.id: c for c in plan.comenzi}
-            # zone
-            for i, zona in enumerate(plan.zone):
-                culoare = QtGui.QColor(culoare_zona(i))
+            activa = self.zona_activa
+
+            def factor(id_zona, zona_selectata):
+                return 1.0 if not zona_selectata or id_zona == zona_selectata else 0.28
+
+            def alfa(id_zona, normal):  # trecere lină între selecția veche și cea nouă
+                t = self._selectie
+                return int(normal * (factor(id_zona, self._zona_veche) * (1 - t) + factor(id_zona, activa) * t))
+
+            aparitie = self._aparitie
+            p.setOpacity(min(1.0, aparitie * 2.5))
+
+            for i, zona in enumerate(plan.zone):  # zone: pete difuze în culoarea zonei
                 hull = infasuratoare([(comenzi[c].lat, comenzi[c].lon) for c in zona.id_comenzi if c in comenzi])
                 if not hull:
                     continue
-                poligon = QtGui.QPolygonF([proiecteaza(*h) for h in hull])
-                umplere = QtGui.QColor(culoare)
-                umplere.setAlpha(38)
-                p.setPen(QtGui.QPen(umplere, 46, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                umplere = QtGui.QColor(culoare_zona(i))
+                umplere.setAlpha(alfa(zona.id, 34))
+                p.setPen(QtGui.QPen(umplere, 44, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
                 p.setBrush(umplere)
-                p.drawPolygon(poligon)
-            # rute
-            for i, zona in enumerate(plan.zone):
+                p.drawPolygon(QtGui.QPolygonF([proiecteaza(*h) for h in hull]))
+            p.setOpacity(1.0)
+
+            ordine_zone = sorted(range(len(plan.zone)), key=lambda i: plan.zone[i].id == activa)
+            for i in ordine_zone:  # rute: zona activă deasupra
+                zona = plan.zone[i]
                 ruta = plan.rute.get(zona.id)
                 if not ruta:
                     continue
-                linie = QtGui.QPolygonF([proiecteaza(*pt) for pt in ruta.puncte])
+                puncte_ruta = _polilinie_partiala([proiecteaza(*pt) for pt in ruta.puncte], aparitie)
+                linie = QtGui.QPolygonF(puncte_ruta)
+                alb = QtGui.QColor(255, 255, 255, alfa(zona.id, 240))
+                culoare = QtGui.QColor(culoare_zona(i))
+                culoare.setAlpha(alfa(zona.id, 255))
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QtGui.QPen(QtGui.QColor("white"), 7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                p.setPen(QtGui.QPen(alb, 8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
                 p.drawPolyline(linie)
-                p.setPen(QtGui.QPen(QtGui.QColor(culoare_zona(i)), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                p.setPen(QtGui.QPen(culoare, 4.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
                 p.drawPolyline(linie)
-            # comenzi
-            for c in plan.comenzi:
+                if aparitie < 1:  # „capul” rutei, un punct luminos care o trasează
+                    halo = QtGui.QColor(culoare_zona(i))
+                    halo.setAlpha(70)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(halo)
+                    p.drawEllipse(puncte_ruta[-1], 11, 11)
+                    p.setPen(QtGui.QPen(QtGui.QColor("white"), 2.5))
+                    p.setBrush(QtGui.QColor(culoare_zona(i)))
+                    p.drawEllipse(puncte_ruta[-1], 5.5, 5.5)
+
+            ordine, momente = {}, {}
+            for ruta in plan.rute.values():
+                ordine.update({cid: n for n, cid in enumerate(ruta.ordine_comenzi, 1)})
+                total = len(ruta.ordine_comenzi) + 1
+                momente.update({cid: n / total for n, cid in enumerate(ruta.ordine_comenzi, 1)})
+            p.setFont(font_ui(10, QtGui.QFont.Weight.Bold))
+            for k, c in enumerate(plan.comenzi):  # opriri: numerotate în ordinea livrării când există rută
+                # fiecare oprire „sare” pe hartă când ajunge ruta la ea (sau în cascadă, fără rută)
+                moment = momente.get(c.id, 0.6 * k / max(1, len(plan.comenzi)))
+                scara = _iesire_arc((aparitie - moment) / 0.25)
+                if scara <= 0.01:
+                    continue
                 zona = plan.zona_comenzii(c.id)
                 idx = next((i for i, z in enumerate(plan.zone) if z.id == zona), None)
-                culoare = QtGui.QColor(culoare_zona(idx) if idx is not None else "#7b8a80")
-                p.setPen(QtGui.QPen(QtGui.QColor("white"), 2))
+                culoare = QtGui.QColor(culoare_zona(idx) if idx is not None else GRI)
+                pt = proiecteaza(c.lat, c.lon)
+                estompat = activa and zona != activa
+                culoare.setAlpha(max(70, alfa(zona, 255)))
+                raza = (9.5 if c.id in ordine else 6) * scara
+                p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, max(110, alfa(zona, 255))), 2))
                 p.setBrush(culoare)
-                p.drawEllipse(proiecteaza(c.lat, c.lon), 6.5, 6.5)
-            # etichete zone
-            font = p.font()
-            font.setPointSizeF(9.5)
-            font.setBold(True)
-            p.setFont(font)
-            for i, zona in enumerate(plan.zone):
-                pts = [proiecteaza(comenzi[c].lat, comenzi[c].lon) for c in zona.id_comenzi if c in comenzi]
-                if not pts:
-                    continue
-                centru = QtCore.QPointF(sum(q.x() for q in pts) / len(pts), min(q.y() for q in pts) - 26)
-                self._pastila(p, centru, f"Zona {zona.id} · {len(pts)}", QtGui.QColor(culoare_zona(i)))
+                p.drawEllipse(pt, raza, raza)
+                if c.id in ordine and not estompat and scara > 0.7:
+                    p.setPen(QtGui.QColor("white"))
+                    p.drawText(QtCore.QRectF(pt.x() - 10, pt.y() - 10, 20, 20), Qt.AlignmentFlag.AlignCenter,
+                               str(ordine[c.id]))
+                raza = 9.5 if c.id in ordine else 6
+                ocupate.append(QtCore.QRectF(pt.x() - raza, pt.y() - raza, 2 * raza, 2 * raza))
             depozite = [plan.depozit]
         else:
             depozite = self.depozite
 
         for d in depozite:
-            self._depozit(p, proiecteaza(d.lat, d.lon), d.nume)
+            ocupate.extend(self._depozit(p, proiecteaza(d.lat, d.lon), d.nume, ocupate))
 
+        if plan:
+            comenzi = {c.id: c for c in plan.comenzi}
+            p.setOpacity(max(0.0, min(1.0, (self._aparitie - 0.55) / 0.3)) * min(1.0, 0.3 + self._selectie))
+            for i, zona in enumerate(plan.zone):  # etichetele zonelor, deasupra grupului, fără suprapuneri
+                pts = [proiecteaza(comenzi[c].lat, comenzi[c].lon) for c in zona.id_comenzi if c in comenzi]
+                if not pts or (self.zona_activa and zona.id != self.zona_activa):
+                    continue
+                cx = sum(q.x() for q in pts) / len(pts)
+                cy = sum(q.y() for q in pts) / len(pts)
+                candidati = [(cx, min(q.y() for q in pts) - 24, 0), (cx, max(q.y() for q in pts) + 24, 0),
+                             (min(q.x() for q in pts) - 16, cy, -1), (max(q.x() for q in pts) + 16, cy, 1)]
+                ocupate.append(self._eticheta(p, candidati, f"Zona {zona.id} · {len(pts)}",
+                                              QtGui.QColor(culoare_zona(i)), ocupate))
+
+        p.setOpacity(1.0)
         self._scara(p, m_px)
+        self._atribuire(p)
         if not depozite:
-            self._pastila(p, QtCore.QPointF(self.width() / 2, self.height() / 2),
-                          "Niciun depozit disponibil", QtGui.QColor("#5b6d61"))
+            self._eticheta(p, [(self.width() / 2, self.height() / 2, 0)], "Niciun depozit disponibil",
+                           QtGui.QColor(GRI), [])
         p.end()
 
-    def _pastila(self, p, centru, text, culoare):
-        fm = p.fontMetrics()
-        r = QtCore.QRectF(0, 0, fm.horizontalAdvance(text) + 20, fm.height() + 8)
-        r.moveCenter(centru)
-        p.setPen(QtGui.QPen(culoare, 1.2))
-        p.setBrush(QtGui.QColor(255, 255, 255, 235))
-        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
-        p.setPen(culoare.darker(130))
-        p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
+    # ---- elemente desenate
 
-    def _depozit(self, p, pt, nume):
-        p.setPen(QtGui.QPen(QtGui.QColor("white"), 2.5))
-        p.setBrush(QtGui.QColor(VERDE))
-        p.drawEllipse(pt, 13, 13)
+    def _capsula(self, p, r: QtCore.QRectF):
+        """Capsulă de sticlă albă, cu umbră discretă."""
+        for extindere, a in ((3, 10), (1.5, 18)):
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(0, 0, 0, a))
+            umbra = r.adjusted(-extindere, -extindere + 2, extindere, extindere + 2)
+            p.drawRoundedRect(umbra, umbra.height() / 2, umbra.height() / 2)
+        p.setPen(QtGui.QPen(QtGui.QColor(0, 0, 0, 22), 1))
+        p.setBrush(QtGui.QColor(255, 255, 255, 236))
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+
+    def _eticheta(self, p, candidati, text, culoare, ocupate) -> QtCore.QRectF:
+        """Pune eticheta în prima poziție candidată liberă: (x, y, aliniere), aliniere -1 = la stânga lui x,
+        0 = centrată, 1 = la dreapta lui x. Dacă toate se suprapun, rămâne pe prima."""
+        p.setFont(font_ui(12, QtGui.QFont.Weight.DemiBold))
+        fm = p.fontMetrics()
+        latime = fm.horizontalAdvance(text) + 34
+        zona_utila = QtCore.QRectF(self.rect()).adjusted(8, 8, -8, -40)
+        alese = None
+        for x, y, aliniere in candidati:
+            r = QtCore.QRectF(0, 0, latime, 26)
+            r.moveCenter(QtCore.QPointF(x + aliniere * latime / 2, y))
+            if alese is None:
+                alese = QtCore.QRectF(r)
+            if zona_utila.contains(r) and not any(r.adjusted(-3, -3, 3, 3).intersects(o) for o in ocupate):
+                alese = r
+                break
+        r = alese
+        r.moveLeft(max(8, min(r.left(), self.width() - r.width() - 8)))
+        r.moveTop(max(8, min(r.top(), self.height() - r.height() - 40)))
+        self._capsula(p, r)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(culoare)
+        p.drawEllipse(QtCore.QPointF(r.left() + 14, r.center().y()), 4.5, 4.5)
+        p.setPen(QtGui.QColor(TEXT))
+        p.drawText(r.adjusted(24, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
+        return r
+
+    def _depozit(self, p, pt, nume, ocupate) -> list[QtCore.QRectF]:
+        for raza, a in ((21, 12), (18, 20)):  # umbră moale
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(0, 0, 0, a))
+            p.drawEllipse(QtCore.QPointF(pt.x(), pt.y() + 2), raza, raza)
+        p.setPen(QtGui.QPen(QtGui.QColor("white"), 3))
+        p.setBrush(QtGui.QColor(ACCENT))
+        p.drawEllipse(pt, 15, 15)
         casa = QtGui.QPolygonF([QtCore.QPointF(pt.x() + dx, pt.y() + dy) for dx, dy in
-                                ((-6, 0), (0, -6), (6, 0), (4, 0), (4, 6), (-4, 6), (-4, 0))])
+                                ((-6.5, 0.5), (0, -6), (6.5, 0.5), (4.5, 0.5), (4.5, 6.5), (-4.5, 6.5), (-4.5, 0.5))])
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QtGui.QColor("white"))
         p.drawPolygon(casa)
-        font = p.font()
-        font.setPointSizeF(9)
-        font.setBold(True)
-        p.setFont(font)
-        fm = p.fontMetrics()
-        r = QtCore.QRectF(0, 0, fm.horizontalAdvance(nume) + 18, fm.height() + 8)
-        r.moveCenter(QtCore.QPointF(pt.x(), pt.y() + 29))
-        p.setBrush(QtGui.QColor("#24733a"))
-        p.drawRoundedRect(r, 7, 7)
-        p.setPen(QtGui.QColor("white"))
-        p.drawText(r, Qt.AlignmentFlag.AlignCenter, nume)
+        marker = QtCore.QRectF(pt.x() - 18, pt.y() - 18, 36, 36)
+        candidati = [(pt.x(), pt.y() + 34, 0), (pt.x(), pt.y() - 34, 0), (pt.x() + 24, pt.y(), 1),
+                     (pt.x() - 24, pt.y(), -1)]
+        eticheta = self._eticheta(p, candidati, nume, QtGui.QColor(ACCENT), ocupate)
+        return [marker, eticheta]
 
     def _scara(self, p, m_px):
-        tinta = 120 * m_px
-        pas = next(v for v in (100, 200, 500, 1000, 2000, 5000, 10000, 1e9) if v >= tinta * 0.6)
+        tinta = 110 * m_px
+        pas = next(v for v in (50, 100, 200, 500, 1000, 2000, 5000, 10000, 1e9) if v >= tinta * 0.6)
         lungime = pas / m_px
-        x, y = 22, self.height() - 22
-        p.setPen(QtGui.QPen(QtGui.QColor("#3c4d42"), 1.5))
-        p.drawLine(QtCore.QPointF(x, y), QtCore.QPointF(x + lungime, y))
+        text = f"{pas / 1000:g} km" if pas >= 1000 else f"{pas:.0f} m"
+        p.setFont(font_ui(11, QtGui.QFont.Weight.DemiBold))
+        latime = lungime + p.fontMetrics().horizontalAdvance(text) + 34
+        r = QtCore.QRectF(12, self.height() - 12 - 26, latime, 26)
+        self._capsula(p, r)
+        y = r.center().y()
+        x = r.left() + 12
+        p.setPen(QtGui.QPen(QtGui.QColor(TEXT_2), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QtCore.QPointF(x, y + 3), QtCore.QPointF(x + lungime, y + 3))
         for xx in (x, x + lungime):
-            p.drawLine(QtCore.QPointF(xx, y - 4), QtCore.QPointF(xx, y))
-        font = p.font()
-        font.setPointSizeF(8)
-        font.setBold(False)
-        p.setFont(font)
-        p.drawText(QtCore.QPointF(x + lungime + 6, y + 4), f"{pas / 1000:g} km" if pas >= 1000 else f"{pas:.0f} m")
+            p.drawLine(QtCore.QPointF(xx, y - 2), QtCore.QPointF(xx, y + 3))
+        p.setPen(QtGui.QColor(TEXT))
+        p.drawText(QtCore.QRectF(x + lungime + 8, r.top(), 80, r.height()),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
+
+    def _atribuire(self, p):
+        if not CACHE_OSM.exists():
+            return
+        p.setFont(font_ui(10))
+        text = "© OpenStreetMap"
+        latime = p.fontMetrics().horizontalAdvance(text) + 14
+        r = QtCore.QRectF(self.width() - latime - 10, self.height() - 10 - 18, latime, 18)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QtGui.QColor(255, 255, 255, 200))
+        p.drawRoundedRect(r, 9, 9)
+        p.setPen(QtGui.QColor(TEXT_2))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
 
 
 # --------------------------------------------------------------- hartă interactivă
+
+# Leaflet rulează în Chromium, deci aici putem folosi blur de fundal adevărat pentru „liquid glass”.
+_CSS_HARTA = """
+<style>
+/* pagina e transparentă, iar harta are colțurile rotunjite ale cardului în care stă */
+html, body { background: transparent !important; }
+.folium-map { border-radius: 17px; overflow: hidden; background: #f3f2ee; }
+/* tile-urile OSM standard, aduse la o paletă luminoasă și discretă, ca rutele colorate să iasă în față */
+.leaflet-tile-pane { filter: grayscale(0.8) brightness(1.08) contrast(0.86); }
+.leaflet-container { font-family: "Segoe UI Variable", "Segoe UI", -apple-system, sans-serif; }
+.leaflet-tooltip, .eticheta-sticla, .leaflet-bar, .leaflet-control-scale-line {
+  background: rgba(255,255,255,0.72) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(170%); backdrop-filter: blur(16px) saturate(170%);
+  border: 1px solid rgba(255,255,255,0.9) !important; color: #1d1d1f;
+  box-shadow: 0 6px 20px rgba(20,40,30,0.16), inset 0 1px 0 rgba(255,255,255,0.95);
+}
+.leaflet-tooltip { border-radius: 12px; padding: 6px 10px; font-size: 12px; font-weight: 600; }
+.leaflet-tooltip:before { display: none; }
+.leaflet-bar { border-radius: 14px !important; overflow: hidden; }
+.leaflet-bar a { background: transparent !important; color: #1d1d1f !important; border-bottom-color: rgba(0,0,0,0.08) !important; }
+.leaflet-control-scale-line { border-radius: 8px; padding: 1px 8px; font-weight: 600; }
+.leaflet-control-attribution { background: rgba(255,255,255,0.7) !important; border-radius: 8px 0 0 0; }
+.eticheta-sticla { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  border-radius: 13px; padding: 4px 10px; font-size: 12px; font-weight: 600; transform: translate(-50%, -50%); }
+.eticheta-sticla i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.oprire { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #fff; color: #fff;
+  font: 700 10px/20px "Segoe UI", sans-serif; text-align: center; box-shadow: 0 2px 6px rgba(0,0,0,0.25); }
+.depozit { width: 30px; height: 30px; border-radius: 50%; background: #1f7a36; border: 3px solid #fff;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.28); display: flex; align-items: center; justify-content: center; }
+</style>
+"""
+# Animațiile de apariție (doar la un plan nou, nu la fiecare selecție de zonă): rutele se trasează,
+# opririle „sar” pe hartă în ordinea livrării, etichetele apar la final.
+_CSS_ANIMATII = """
+<style>
+@keyframes traseaza { to { stroke-dashoffset: 0; } }
+@keyframes sare { 0% { transform: scale(0); opacity: 0; } 65% { transform: scale(1.18); opacity: 1; }
+                  100% { transform: scale(1); opacity: 1; } }
+@keyframes apare { from { opacity: 0; } to { opacity: 1; } }
+path.leaflet-interactive { stroke-dasharray: 2600; stroke-dashoffset: 2600;
+  animation: traseaza 1.8s cubic-bezier(.65,0,.35,1) .2s forwards; }
+.oprire, .depozit { animation: sare .55s cubic-bezier(.34,1.56,.64,1) both; }
+.eticheta-sticla { animation: apare .5s ease 1.6s both; }
+</style>
+"""
+_CASA_SVG = ('<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" '
+             'stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v11H3z M9 21v-7h6v7"/></svg>')
 
 
 class HartaInteractiva(W.QWidget):
@@ -226,53 +547,85 @@ class HartaInteractiva(W.QWidget):
         # Fișierul HTML e local, dar Leaflet și tile-urile vin de pe internet.
         atribut = self.view.settings().WebAttribute.LocalContentCanAccessRemoteUrls
         self.view.settings().setAttribute(atribut, True)
+        # fundal transparent: colțurile rotunjite din CSS lasă să se vadă sticla cardului, nu un pătrat alb
+        self.view.page().setBackgroundColor(QtGui.QColor(0, 0, 0, 0))
         layout.addWidget(self.view)
         self._fisier = Path(tempfile.gettempdir()) / "ecoroute_harta.html"
 
-    def afiseaza(self, depozite: list[Depozit], plan: Planificare | None):
-        import folium
-
-        harta = folium.Map(location=config.CENTRU_HARTA, zoom_start=config.ZOOM_HARTA,
-                           tiles="OpenStreetMap",
-                           control_scale=True)
-        limite = []
-        if plan:
-            comenzi = {c.id: c for c in plan.comenzi}
-            for i, zona in enumerate(plan.zone):
-                culoare = culoare_zona(i)
-                hull = infasuratoare([(comenzi[c].lat, comenzi[c].lon) for c in zona.id_comenzi if c in comenzi])
-                if len(hull) >= 3:
-                    folium.Polygon(hull, color=culoare, weight=1, fill=True, fill_opacity=0.12,
-                                   tooltip=f"Zona {zona.id} · {len(zona.id_comenzi)} comenzi").add_to(harta)
-                ruta = plan.rute.get(zona.id)
-                if ruta:
-                    folium.PolyLine(ruta.puncte, color="white", weight=8, opacity=0.9).add_to(harta)
-                    folium.PolyLine(ruta.puncte, color=culoare, weight=5,
-                                    tooltip=f"Ruta zonei {zona.id}").add_to(harta)
-            for c in plan.comenzi:
-                zona = plan.zona_comenzii(c.id)
-                idx = next((i for i, z in enumerate(plan.zone) if z.id == zona), None)
-                folium.CircleMarker((c.lat, c.lon), radius=7, color="white", weight=2, fill=True,
-                                    fill_color=culoare_zona(idx) if idx is not None else "#7b8a80", fill_opacity=1,
-                                    tooltip=f"#{c.id} · {c.destinatie}" + (f" · Zona {zona}" if zona else "")).add_to(harta)
-                limite.append((c.lat, c.lon))
-            depozite = [plan.depozit]
-        for d in depozite:
-            folium.Marker((d.lat, d.lon), tooltip=d.nume,
-                          icon=folium.Icon(color="green", icon="home", prefix="fa")).add_to(harta)
-            limite.append((d.lat, d.lon))
-        if limite:
-            # Încadrăm după ce Leaflet cunoaște dimensiunea reală a ferestrei și la fiecare redimensionare.
-            lats = [p[0] for p in limite]
-            lons = [p[1] for p in limite]
-            limite_js = f"[[{min(lats)}, {min(lons)}], [{max(lats)}, {max(lons)}]]"
-            m = harta.get_name()
-            harta.get_root().script.add_child(folium.Element(
-                f"function incadreaza() {{ {m}.invalidateSize(); "
-                f"{m}.fitBounds({limite_js}, {{padding: [40, 40], maxZoom: 16}}); }}"
-                "setTimeout(incadreaza, 150); window.addEventListener('resize', incadreaza);"))
-        harta.save(str(self._fisier))
+    def afiseaza(self, depozite: list[Depozit], plan: Planificare | None, zona_activa: str | None = None):
+        self._fisier.write_text(genereaza_html(depozite, plan, zona_activa), encoding="utf-8")
         self.view.setUrl(QtCore.QUrl.fromLocalFile(str(self._fisier)))
+
+
+def genereaza_html(depozite: list[Depozit], plan: Planificare | None, zona_activa: str | None = None) -> str:
+    """Pagina Folium cu depozitele, zonele, rutele și opririle numerotate."""
+    import folium
+
+    harta = folium.Map(location=config.CENTRU_HARTA, zoom_start=config.ZOOM_HARTA,
+                       tiles="OpenStreetMap", control_scale=True)
+    harta.get_root().header.add_child(folium.Element(_CSS_HARTA))
+    if zona_activa is None:
+        harta.get_root().header.add_child(folium.Element(_CSS_ANIMATII))
+    limite = []
+
+    def opacitate(id_zona, normal):
+        return normal if not zona_activa or id_zona == zona_activa else normal * 0.25
+
+    if plan:
+        comenzi = {c.id: c for c in plan.comenzi}
+        ordine = {}
+        for ruta in plan.rute.values():
+            ordine.update({cid: n for n, cid in enumerate(ruta.ordine_comenzi, 1)})
+        for i, zona in enumerate(plan.zone):
+            culoare = culoare_zona(i)
+            hull = infasuratoare([(comenzi[c].lat, comenzi[c].lon) for c in zona.id_comenzi if c in comenzi])
+            if len(hull) >= 3:
+                folium.Polygon(hull, color=culoare, weight=0, fill=True, fill_opacity=opacitate(zona.id, 0.14),
+                               tooltip=f"Zona {zona.id} · {len(zona.id_comenzi)} comenzi").add_to(harta)
+            ruta = plan.rute.get(zona.id)
+            if ruta:
+                folium.PolyLine(ruta.puncte, color="white", weight=8, opacity=opacitate(zona.id, 0.95)).add_to(harta)
+                folium.PolyLine(ruta.puncte, color=culoare, weight=4.5, opacity=opacitate(zona.id, 1.0),
+                                tooltip=f"Ruta zonei {zona.id}").add_to(harta)
+            if hull and (not zona_activa or zona.id == zona_activa):
+                top = max(hull, key=lambda h: h[0])
+                folium.Marker(top, z_index_offset=2000, icon=folium.DivIcon(
+                    html=f'<div class="eticheta-sticla" style="margin-top:-32px"><i style="background:{culoare}"></i>'
+                         f'Zona {escape(zona.id)} · {len(zona.id_comenzi)}</div>',
+                    icon_size=(0, 0))).add_to(harta)
+        for c in plan.comenzi:
+            zona = plan.zona_comenzii(c.id)
+            idx = next((i for i, z in enumerate(plan.zone) if z.id == zona), None)
+            culoare = culoare_zona(idx) if idx is not None else GRI
+            tooltip = f"#{c.id} · {c.destinatie}" + (f" · Zona {zona}" if zona else "")
+            stil = f"opacity:{opacitate(zona, 1.0)}"
+            if c.id in ordine:
+                ruta = plan.rute.get(zona)
+                intarziere = 0.25 + 1.6 * ordine[c.id] / (len(ruta.ordine_comenzi) + 1) if ruta else 0.3
+                folium.Marker((c.lat, c.lon), tooltip=tooltip, icon=folium.DivIcon(
+                    html=f'<div class="oprire" style="background:{culoare};{stil};animation-delay:{intarziere:.2f}s">'
+                         f'{ordine[c.id]}</div>',
+                    icon_size=(24, 24), icon_anchor=(12, 12))).add_to(harta)
+            else:
+                folium.CircleMarker((c.lat, c.lon), radius=6, color="white", weight=2, fill=True,
+                                    fill_color=culoare, fill_opacity=opacitate(zona, 1.0), tooltip=tooltip).add_to(harta)
+            limite.append((c.lat, c.lon))
+        depozite = [plan.depozit]
+    for d in depozite:
+        folium.Marker((d.lat, d.lon), tooltip=d.nume, z_index_offset=1000, icon=folium.DivIcon(
+            html=f'<div class="depozit">{_CASA_SVG}</div>', icon_size=(36, 36), icon_anchor=(18, 18))).add_to(harta)
+        limite.append((d.lat, d.lon))
+    if limite:
+        # Încadrăm după ce Leaflet cunoaște dimensiunea reală a ferestrei și la fiecare redimensionare.
+        lats = [p[0] for p in limite]
+        lons = [p[1] for p in limite]
+        limite_js = f"[[{min(lats)}, {min(lons)}], [{max(lats)}, {max(lons)}]]"
+        m = harta.get_name()
+        harta.get_root().script.add_child(folium.Element(
+            f"function incadreaza() {{ {m}.invalidateSize(); "
+            f"{m}.fitBounds({limite_js}, {{padding: [50, 50], maxZoom: 16}}); }}"
+            "setTimeout(incadreaza, 150); window.addEventListener('resize', incadreaza);"))
+    return harta.get_root().render()
 
 
 def creeaza_harta() -> W.QWidget:

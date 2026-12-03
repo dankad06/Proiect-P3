@@ -25,6 +25,9 @@ _DESCRIERI = [
 PENALIZARI = {"senin": 1.0, "partial": 1.0, "noros": 1.0, "ploaie": 1.2, "ninsoare": 1.45, "furtuna": 1.6}
 PRAG_VANT_KMH = 25
 PENALIZARE_VANT = 0.1
+# Sub 0 °C apare riscul de polei, chiar pe vreme senină (ninsoarea are deja penalizarea ei).
+PRAG_INGHET_C = 0.0
+PENALIZARE_INGHET = 0.1
 
 
 def categorie(cod: int) -> tuple[str, str]:
@@ -34,11 +37,26 @@ def categorie(cod: int) -> tuple[str, str]:
     return "Necunoscut", "noros"
 
 
-def factor_penalizare(cod: int, vant_kmh: float) -> float:
+def factor_penalizare(cod: int, vant_kmh: float, temperatura_c: float | None = None) -> float:
     factor = PENALIZARI[categorie(cod)[1]]
     if vant_kmh >= PRAG_VANT_KMH:
         factor += PENALIZARE_VANT
+    if temperatura_c is not None and temperatura_c <= PRAG_INGHET_C and categorie(cod)[1] != "ninsoare":
+        factor += PENALIZARE_INGHET
     return round(factor, 2)
+
+
+def motive_penalizare(m: Meteo) -> list[str]:
+    """De ce crește timpul pe traseu, în cuvinte (pentru nota din interfață)."""
+    motive = []
+    text, tip = categorie(m.cod_vreme)
+    if PENALIZARI[tip] > 1:
+        motive.append(text.lower())
+    if m.vant_kmh >= PRAG_VANT_KMH:
+        motive.append(f"vânt {m.vant_kmh:.0f} km/h")
+    if m.temperatura_c <= PRAG_INGHET_C and tip != "ninsoare":
+        motive.append("risc de polei")
+    return motive
 
 
 def vreme_curenta(lat: float, lon: float) -> Meteo:
@@ -54,12 +72,13 @@ def vreme_curenta(lat: float, lon: float) -> Meteo:
         curent = json.load(raspuns)["current"]
     cod = int(curent["weather_code"])
     vant = float(curent["wind_speed_10m"])
+    temperatura = float(curent["temperature_2m"])
     return Meteo(
-        temperatura_c=float(curent["temperature_2m"]),
+        temperatura_c=temperatura,
         vant_kmh=vant,
         umiditate_pct=float(curent["relative_humidity_2m"]),
         precipitatii_mm=float(curent["precipitation"]),
         cod_vreme=cod,
         descriere=categorie(cod)[0],
-        factor_penalizare=factor_penalizare(cod, vant),
+        factor_penalizare=factor_penalizare(cod, vant, temperatura),
     )
