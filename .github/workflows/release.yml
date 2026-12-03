@@ -1,5 +1,5 @@
 # Release automat: la push-ul unui tag „v*” (ex. v0.1.0), GitHub construiește .exe-ul pe Windows
-# și publică un release cu arhiva .zip atașată și notele din distributie/note/<tag>.md.
+# (installer Inno Setup) și publică un release cu el atașat și notele din distributie/note/<tag>.md.
 
 name: Release
 
@@ -28,13 +28,28 @@ jobs:
             throw "Tag-ul ${{ github.ref_name }} nu corespunde cu interfata.__version__ = $versiune"
           }
 
-      - name: Construiește .exe
+      - name: Instalează Inno Setup
         shell: pwsh
-        run: ./distributie/construieste.ps1 -Python python
+        run: choco install innosetup --no-progress -y
+
+      - name: Construiește aplicația și installer-ul
+        shell: pwsh
+        run: ./distributie/construieste.ps1 -Python python -CereInstaller
+
+      # Dacă tag-ul a mai fost publicat (ex. refăcut), pornim de la un release curat, fără fișiere vechi.
+      - name: Șterge release-ul anterior cu același tag
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete "${{ github.ref_name }}" --yes --repo "${{ github.repository }}" 2>$null
+          exit 0
 
       - name: Publică release
         uses: softprops/action-gh-release@v2
         with:
           name: EcoRoute Dispatcher ${{ github.ref_name }}
           body_path: distributie/note/${{ github.ref_name }}.md
-          files: distributie/dist/*.zip
+          make_latest: true
+          # doar installer-ul; GitHub adaugă singur „Source code (zip / tar.gz)”
+          files: distributie/dist/*-Setup.exe
