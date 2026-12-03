@@ -17,11 +17,13 @@ from .contracte import Comanda, Depozit, Ruta, Zona
 
 ESTE_DEMO = True
 
+# Străzi reale din Timișoara (aceeași zonă ca rețeaua OSM din baza_date/cache_osm.json).
 _STRAZI = [
-    "Str. Memorandumului", "Bd. Eroilor", "Str. Horea", "Calea Dorobanților", "Str. Avram Iancu",
-    "Str. Republicii", "Calea Moților", "Str. Observatorului", "Bd. 21 Decembrie", "Str. Fabricii",
-    "Str. Donath", "Calea Florești", "Str. Teodor Mihali", "Str. Pasteur", "Str. Câmpina",
-    "Str. Plopilor", "Str. Grădinii", "Str. Viilor", "Str. Dacia", "Str. Unirii",
+    "Bd. 16 Decembrie 1989", "Bd. Liviu Rebreanu", "Bd. Republicii", "Str. Gheorghe Lazăr",
+    "Bd. Ion C. Brătianu", "Calea Martirilor 1989", "Bd. Cetății", "Str. Arieș", "Calea Torontalului",
+    "Calea Aradului", "Bd. Vasile Pârvan", "Calea Sever Bocu", "Bd. Take Ionescu", "Str. Ciprian Porumbescu",
+    "Bd. Revoluției din 1989", "Str. Michelangelo", "Bd. Mihai Viteazu", "Str. Paris", "Str. Oituz",
+    "Calea Șagului",
 ]
 
 
@@ -38,11 +40,11 @@ class SursaDemo:
     ESTE_DEMO = True
 
     def __init__(self, seed: int = 7):
-        lat0, lon0 = config.CENTRU_HARTA
+        # Aceleași depozite ca datele de test din baza_date/initializare_db.py.
         self._depozite = [
-            Depozit("D1", "Depozit Central", lat0 - 0.004, lon0 + 0.002, "Piața Unirii 1"),
-            Depozit("D2", "Depozit Nord", lat0 + 0.018, lon0 + 0.004, "Str. Fabricii 40"),
-            Depozit("D3", "Depozit Vest", lat0 - 0.002, lon0 - 0.030, "Calea Florești 58"),
+            Depozit("D1", "Depozit Centru", 45.7537, 21.2257, "Bd. Revoluției din 1989"),
+            Depozit("D2", "Depozit Nord (Iulius)", 45.7663, 21.2289, "Piața Consiliul Europei"),
+            Depozit("D3", "Depozit Sud (Șagului)", 45.7350, 21.2095, "Calea Șagului"),
         ]
         rnd = random.Random(seed)
         stari = ["alocata"] * 6 + ["in_traseu"] * 2 + ["neplanificata"] * 2
@@ -53,7 +55,7 @@ class SursaDemo:
             for _ in range(cate):
                 numar += 1
                 unghi = rnd.uniform(0, 2 * math.pi)
-                raza = rnd.uniform(0.004, 0.022)
+                raza = rnd.uniform(0.003, 0.014)   # ~0,3–1,5 km, ca punctele să rămână în zona rețelei OSM
                 lista.append(Comanda(
                     id=f"EC-{numar}",
                     destinatie=f"{rnd.choice(_STRAZI)} {rnd.randint(1, 120)}",
@@ -111,9 +113,9 @@ class RutareDemo:
 
         distanta = sum(_distanta_m(a, b) for a, b in zip(puncte, puncte[1:]))
         rnd = random.Random(id_zona)
-        profil = [360.0]
+        profil = [90.0]   # Timișoara e aproape plată, în jur de 90 m altitudine
         for _ in range(40):
-            profil.append(max(330.0, profil[-1] + rnd.uniform(-4, 5.5)))
+            profil.append(max(86.0, profil[-1] + rnd.uniform(-0.6, 0.8)))
         urcare = sum(max(0.0, b - a) for a, b in zip(profil, profil[1:]))
         viteza = config.VITEZA_CURIER_KMH / 3.6
         durata = (distanta / viteza + len(ordine) * config.TIMP_OPRIRE_S) * factor_meteo

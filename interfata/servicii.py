@@ -1,7 +1,9 @@
 """PANOUL DE CONEXIUNI · aici se leagă modulele echipei de interfață.
 
-Fiecare funcție întoarce implementarea folosită de aplicație. Acum toate întorc
-placeholder-ele din `placeholder.py`. Când modulul tău e gata:
+Fiecare funcție întoarce implementarea folosită de aplicație. Modulele 2 și 3 întorc
+încă placeholder-ele din `placeholder.py`. Modulul 1 e deja pregătit: folosește clasa
+`SursaPostGIS` din `baza_date/interogare.py` când există și baza răspunde, altfel demo.
+Când modulul tău e gata:
 
   1. scrie o clasă (în folderul tău) cu metodele din `contracte.py`;
   2. înlocuiește linia `return ...Demo()` din funcția ta cu importul clasei tale;
@@ -12,15 +14,27 @@ Nu modifica fereastra sau celelalte fișiere ale interfeței pentru asta.
 
 from __future__ import annotations
 
+import sys
+
 from .contracte import Grupare, Rutare, SursaDate
 from .placeholder import GrupareDemo, RutareDemo, SursaDemo
 
 
 def sursa_date() -> SursaDate:
-    """Modulul 1 · baza_date/ — depozite, comenzi, interogări de proximitate (PostGIS)."""
-    # from baza_date.interogare import SursaPostGIS
-    # return SursaPostGIS()
-    return SursaDemo()
+    """Modulul 1 · baza_date/ — depozite, comenzi, interogări de proximitate (PostGIS).
+
+    Încearcă baza de date reală. Dacă modulul nu e gata, lipsește psycopg2, PostgreSQL
+    nu răspunde sau baza e goală, aplicația merge mai departe pe datele demo.
+    """
+    try:
+        from baza_date.interogare import SursaPostGIS
+        sursa = SursaPostGIS()
+        if not sursa.depozite():
+            raise RuntimeError("baza de date nu are depozite; rulează: python -m baza_date.initializare_db")
+        return sursa
+    except Exception as exc:
+        print(f"[Modul 1] Folosesc datele demo ({type(exc).__name__}: {exc})", file=sys.stderr)
+        return SursaDemo()
 
 
 def rutare() -> Rutare:

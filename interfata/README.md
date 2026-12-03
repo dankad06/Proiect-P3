@@ -34,7 +34,7 @@ Apoi, de fiecare dată:
 | [`harta.py`](harta.py) | Harta: Folium în `QWebEngineView` sau varianta desenată cu `QPainter`. |
 | [`export.py`](export.py) | Fișa de livrare în HTML sau PDF. |
 | [`fereastra.py`](fereastra.py), [`componente.py`](componente.py), [`assets/stil.qss`](assets/stil.qss) | Interfața propriu-zisă. |
-| [`config.py`](config.py) | Centrul hărții (Cluj-Napoca), numărul implicit de curieri, culorile zonelor. |
+| [`config.py`](config.py) | Centrul hărții (Timișoara), numărul implicit de curieri, culorile zonelor. |
 
 ## Cum îți legi modulul de meniu
 
@@ -55,6 +55,8 @@ Dacă modulul tău ridică o excepție, aplicația nu se închide: apare un mesa
 
 ### Exemplu (modulul 1)
 
+Pentru modulul 1, `servicii.py` e deja pregătit: caută clasa `SursaPostGIS` în `baza_date/interogare.py`. Dacă clasa nu există încă, lipsește `psycopg2`, PostgreSQL nu răspunde sau tabelul `depozite` e gol, aplicația rămâne pe datele demo și scrie motivul în consolă. Nu trebuie modificat nimic în `interfata/`, doar adăugată clasa, de exemplu (pe tabelele din `baza_date/schema.sql`):
+
 ```python
 # baza_date/interogare.py
 from interfata.contracte import Comanda, Depozit
@@ -63,23 +65,24 @@ from baza_date.conexiune import obtine_conexiune
 
 class SursaPostGIS:
     def depozite(self):
-        with obtine_conexiune() as con, con.cursor() as cur:
-            cur.execute("SELECT id, nume, ST_Y(geom), ST_X(geom), adresa FROM depozite ORDER BY nume")
-            return [Depozit(str(i), n, lat, lon, a) for i, n, lat, lon, a in cur.fetchall()]
+        con = obtine_conexiune()
+        try:
+            with con.cursor() as cur:
+                cur.execute("SELECT id, nume, ST_Y(geom), ST_X(geom) FROM depozite ORDER BY id")
+                return [Depozit(str(i), n, lat, lon) for i, n, lat, lon in cur.fetchall()]
+        finally:
+            con.close()
 
     def comenzi(self, id_depozit):
-        ...  # SELECT ... FROM comenzi WHERE id_depozit = %s  →  list[Comanda]
+        ...  # SELECT id, adresa_text, ST_Y(geom), ST_X(geom) FROM adrese_livrare
+             # WHERE depozit_alocat_id = %s  →  [Comanda(str(id), adresa_text, lat, lon, id_depozit, "alocata"), ...]
 
     def depozit_cel_mai_apropiat(self, lat, lon):
-        ...  # ORDER BY geom <-> ST_SetSRID(ST_MakePoint(%s, %s), 4326) LIMIT 1
+        ...  # SELECT id, nume, ST_Y(geom), ST_X(geom) FROM depozite
+             # ORDER BY geom <-> ST_SetSRID(ST_MakePoint(%s, %s), 4326) LIMIT 1   (atenție: lon, lat)
 ```
 
-```python
-# interfata/servicii.py
-def sursa_date() -> SursaDate:
-    from baza_date.interogare import SursaPostGIS
-    return SursaPostGIS()
-```
+`psycopg2` nu închide conexiunea la ieșirea din `with con:` (doar face commit), de aceea `close()` e în `finally`.
 
 ### Detalii pe module
 
@@ -98,6 +101,7 @@ def sursa_date() -> SursaDate:
 | Rută recomandată: durată, distanță, urcare, pantă medie, profil de altitudine; selectare pe zonă | gata |
 | Căutare „cel mai apropiat depozit” după coordonate | gata, pe placeholder |
 | Export fișă de livrare HTML / PDF | gata |
-| Date reale din PostGIS, A* pe graful stradal, K-Means/DBSCAN | așteaptă modulele 1–3 |
+| Date reale din PostGIS | pregătit în `servicii.py`, așteaptă clasa `SursaPostGIS` din modulul 1 |
+| A* pe graful stradal, K-Means/DBSCAN | așteaptă modulele 2–3 |
 
 Operațiile modulelor (interogări, A*, clustering, API) rulează pe un fir separat, ca fereastra să nu înghețe.

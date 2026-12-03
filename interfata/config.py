@@ -1,7 +1,7 @@
 """Setările aplicației, într-un singur loc."""
 
 # Centrul hărții și punctul pentru care cerem vremea când nu e ales niciun depozit.
-CENTRU_HARTA = (46.7712, 23.6236)   # Cluj-Napoca
+CENTRU_HARTA = (45.7500, 21.2250)   # Timișoara, centrul zonei acoperite de rețeaua OSM din baza_date/
 ZOOM_HARTA = 13
 
 # Numărul implicit de curieri (zone) pentru gruparea comenzilor.

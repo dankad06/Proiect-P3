@@ -17,4 +17,6 @@ python -m venv interfata/.venv
 .\interfata\.venv\Scripts\python.exe -m interfata
 ```
 
+**Date reale (modulul 1):** aplicația citește depozitele și comenzile din PostGIS dacă PostgreSQL rulează și baza a fost inițializată (pașii sunt în [`baza_date/README.md`](baza_date/README.md); pe scurt: `python -m baza_date.initializare_db`). Altfel pornește pe date demo și scrie motivul în consolă.
+
 **Pentru modulele 1–3:** interfața rulează deja cu date demo. Ca să vă legați modulul de meniu, citiți secțiunea [„Cum îți legi modulul de meniu”](interfata/README.md#cum-îți-legi-modulul-de-meniu). Pe scurt, scrieți o clasă cu metodele din [`interfata/contracte.py`](interfata/contracte.py) și schimbați o linie în [`interfata/servicii.py`](interfata/servicii.py).
