@@ -3,3 +3,8 @@ __pycache__/
 venv/
 *.pyc
 .env
+
+# build .exe (distributie/construieste.ps1)
+distributie/build/
+distributie/dist/
+distributie/generat/

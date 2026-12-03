@@ -1,0 +1,40 @@
+# Release automat: la push-ul unui tag „v*” (ex. v0.1.0), GitHub construiește .exe-ul pe Windows
+# și publică un release cu arhiva .zip atașată și notele din distributie/note/<tag>.md.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Versiunea din cod corespunde tag-ului
+        shell: pwsh
+        run: |
+          $versiune = (python -c "import interfata; print(interfata.__version__)").Trim()
+          if ("v$versiune" -ne "${{ github.ref_name }}") {
+            throw "Tag-ul ${{ github.ref_name }} nu corespunde cu interfata.__version__ = $versiune"
+          }
+
+      - name: Construiește .exe
+        shell: pwsh
+        run: ./distributie/construieste.ps1 -Python python
+
+      - name: Publică release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: EcoRoute Dispatcher ${{ github.ref_name }}
+          body_path: distributie/note/${{ github.ref_name }}.md
+          files: distributie/dist/*.zip

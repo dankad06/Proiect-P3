@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from datetime import datetime, timedelta
 
-from . import config, export, meteo, servicii
+from . import __version__, config, export, meteo, servicii
 from .componente import (ACCENT, ACCENT_VIU, ASSETS, ICON, TEXT_2, ButonAnimat, Cip, ElementZona, Fundal, Indicator,
                          IndicatorSelectie, Kpi, Lucrator, Notificare, PaginiAnimate, Pastila, UmbraRapida, ProfilAltitudine, RandGrup, StareModul, Stepper, Sticla, Tabel, buton,
                          card, icoana, imagine_icoana, meniu_sticla, separator, text_label, titlu_card)
@@ -559,7 +559,12 @@ class FereastraDispecerat(W.QMainWindow):
             grila.addWidget(panel, 0, i)
         panel, p = card((20, 18, 20, 18), 10)
         p.addLayout(self._antet_modul("Modul 4", "Interfață grafică & API", "ecran"))
-        p.addWidget(Pastila("Activ", ACCENT_VIU, punct=True), 0, Qt.AlignmentFlag.AlignLeft)
+        stare = W.QHBoxLayout()
+        stare.setSpacing(8)
+        stare.addWidget(Pastila("Activ", ACCENT_VIU, punct=True))
+        stare.addWidget(Pastila(f"versiunea {__version__}", "#007aff"))
+        stare.addStretch()
+        p.addLayout(stare)
         p.addWidget(text_label(
             "PyQt6 · Open-Meteo (vreme curentă și factor de penalizare transmis modulului 2) · "
             "hartă Folium / WebEngine, cu hartă offline din străzile OSM · export fișă HTML/PDF.", "mic", wrap=True))
