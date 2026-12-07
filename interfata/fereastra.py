@@ -7,25 +7,36 @@ implementări din `servicii.py` și le apelează prin metodele din `contracte.py
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 from . import __version__, config, export, meteo, servicii
-from .componente import (ACCENT, ACCENT_VIU, ASSETS, ICON, TEXT_2, ButonAnimat, Cip, ElementZona, Fundal, Indicator,
-                         IndicatorSelectie, Kpi, Lucrator, Notificare, PaginiAnimate, Pastila, UmbraRapida, ProfilAltitudine, RandGrup, StareModul, Stepper, Sticla, Tabel, buton,
-                         card, icoana, imagine_icoana, meniu_sticla, separator, text_label, titlu_card)
+from .componente import (ACCENT, ACCENT_VIU, ASSETS, ICON, TEXT_2, ButonAnimat, ButonNav, Cip, ElementZona, Fundal, Indicator,
+                         IndicatorSelectie, Kpi, Lucrator, Notificare, PaginiAnimate, Pastila, UmbraRapida, ProfilAltitudine, RandGrup, SelectorSticla, StareGoala, Stepper, Sticla, Tabel, buton,
+                         card, coloreaza_bara_titlu, font_ui, icoana, imagine_icoana, meniu_sticla, separator, text_label, titlu_card)
 from .contracte import Grupare, Planificare, Rutare, SursaDate
 from .harta import creeaza_harta, culoare_zona
 from .qt import QtCore, QtGui, QtWidgets as W
 
 Qt = QtCore.Qt
 
+# (titlu complet, nume scurt în bara de navigare, iconiță). Indexul = pagina din stivă.
 PAGINI = [
-    ("Hartă și rute", "harta"),
-    ("Comenzi", "colet"),
-    ("Depozite", "depozit"),
-    ("Zone de livrare", "zone"),
-    ("Module echipă", "puzzle"),
+    ("Hartă și rute", "Hartă", "harta"),
+    ("Comenzi", "Comenzi", "colet"),
+    ("Depozite", "Depozite", "depozit"),
+    ("Zone de livrare", "Zone", "zone"),
+    ("Module echipă", "Module", "puzzle"),
 ]
+DESCRIERI_NAV = [
+    "Comenzile și traseele curierilor, pe hartă.",
+    "Toate comenzile depozitului, cu ora estimată de livrare.",
+    "Depozitele și cel mai apropiat depozit de o adresă.",
+    "Ce comenzi are fiecare curier și cât durează traseul lui.",
+    "Ce module ale echipei sunt conectate și care rulează pe date demo.",
+]
+ORDINE_NAV = [0, 1, 3, 2]   # sus, în ordinea folosirii; „Module” stă jos, separat
+NUME_MODULE = {"m1": "1 · Baze de date", "m2": "2 · Grafuri", "m3": "3 · Clustering", "m4": "4 · Interfață & API"}
 STARI = {
     "neplanificata": ("Neplanificată", "#8e8e93"),
     "alocata": ("Alocată", "#34c759"),
@@ -33,7 +44,6 @@ STARI = {
     "livrata": ("Livrată", "#00a6a0"),
 }
 GRI = "#8e8e93"
-LATIME_COMPACTA = 1320   # sub această lățime, bara laterală rămâne doar cu iconițe
 
 
 def _distanta_m(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -62,7 +72,7 @@ class FereastraDispecerat(W.QMainWindow):
         self.plan: Planificare | None = None
         self.meteo_curenta: meteo.Meteo | None = None
         self.zona_activa: str | None = None
-        self.compact: bool | None = None
+        self.plan_confirmat = False
         self._lucratori: set[Lucrator] = set()
         self._grupuri_comenzi: list[tuple[RandGrup | None, list]] = []
 
@@ -81,7 +91,11 @@ class FereastraDispecerat(W.QMainWindow):
 
         corp = W.QHBoxLayout()
         corp.setSpacing(0)  # distanța față de bara laterală vine din marginea paginii (loc pentru umbre)
-        corp.addWidget(self._navigatie())
+        # bara laterală se termină la aceeași înălțime cu cardurile paginii (care lasă 26 px jos pentru umbre)
+        coloana_nav = W.QVBoxLayout()
+        coloana_nav.setContentsMargins(0, 0, 0, 26)
+        coloana_nav.addWidget(self._navigatie())
+        corp.addLayout(coloana_nav)
         self.pagini = PaginiAnimate()
         for constructor in (self._pagina_harta, self._pagina_comenzi, self._pagina_depozite,
                             self._pagina_zone, self._pagina_module):
@@ -89,12 +103,11 @@ class FereastraDispecerat(W.QMainWindow):
         corp.addWidget(self.pagini, 1)
         exterior.addLayout(corp, 1)
 
-        self.status = Notificare(radacina)
+        self.status = Notificare(self.bara, self.pastila_meteo_sus)
 
         self.butoane_nav.idClicked.connect(lambda _: self._pozitioneaza_indicator(animat=True))
         self.butoane_nav.idClicked.connect(self.pagini.setCurrentIndex)
         self.butoane_nav.button(0).setChecked(True)
-        self._aplica_compact(self.width() < LATIME_COMPACTA)
         self._era_maximizata = False
         QtGui.QShortcut(QtGui.QKeySequence(Qt.Key.Key_F11), self, activated=self._comuta_ecran_complet)
         QtGui.QShortcut(QtGui.QKeySequence("Ctrl+Q"), self, activated=self.close)
@@ -145,6 +158,7 @@ class FereastraDispecerat(W.QMainWindow):
 
     def _bara_sus(self):
         bara = Sticla(raza=20, opacitate=0.6)
+        self.bara = bara
         bara.setFixedHeight(58)
         row = W.QHBoxLayout(bara)
         row.setContentsMargins(16, 0, 12, 0)
@@ -152,22 +166,32 @@ class FereastraDispecerat(W.QMainWindow):
         logo = W.QLabel()
         logo.setPixmap(self.windowIcon().pixmap(QtCore.QSize(46, 26), 2.0))
         row.addWidget(logo)
-        nume = W.QHBoxLayout()
-        nume.setSpacing(5)
-        nume.addWidget(text_label("EcoRoute", "produs"))
-        nume.addWidget(text_label("Dispatcher", "produsSecundar"))
+        # Numele ca „logo”: EcoRoute mare, iar DISPATCHER dedesubt, mic, cu litere rare, în verdele aplicației.
+        nume = W.QVBoxLayout()
+        nume.setSpacing(0)
+        nume.setContentsMargins(0, 0, 0, 1)
+        produs = W.QLabel("EcoRoute")
+        produs.setStyleSheet("color: #1d1d1f; background: transparent; font-size: 19px; font-weight: 700;")
+        rol = W.QLabel("DISPATCHER")
+        f = font_ui(10, QtGui.QFont.Weight.Bold)
+        f.setLetterSpacing(QtGui.QFont.SpacingType.AbsoluteSpacing, 3.2)
+        rol.setFont(f)   # stilul global ar suprascrie mărimea, deci o dăm și aici; spațierea rămâne din font
+        rol.setStyleSheet(f"color: {ACCENT}; background: transparent; font-size: 10px; font-weight: 700;")
+        nume.addStretch()
+        nume.addWidget(produs)
+        nume.addWidget(rol)
+        nume.addStretch()
         row.addLayout(nume)
         row.addSpacing(10)
         linie = separator(vertical=True)
         linie.setFixedHeight(26)
         row.addWidget(linie)
         row.addSpacing(6)
-        row.addWidget(imagine_icoana("pin", ACCENT, 18))
-        self.selector = W.QComboBox()
+        self.selector = SelectorSticla()
         self.selector.setObjectName("selectorDepozit")
         self.selector.setAccessibleName("Depozit")
-        self.selector.setToolTip("Depozitul pentru care planifici livrările")
-        self.selector.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.selector.setToolTip("Depozit\nDe aici pleacă curierii. Harta, comenzile și rutele sunt ale acestui depozit.")
+        self.selector.setProperty("motivInactiv", "Se lucrează la un plan. Așteaptă să se termine.")
         self.selector.currentIndexChanged.connect(self._schimba_depozit)
         row.addWidget(self.selector)
         row.addStretch()
@@ -176,70 +200,53 @@ class FereastraDispecerat(W.QMainWindow):
         return bara
 
     def _navigatie(self):
+        """Bară îngustă cu iconițe și nume scurte: hărții îi rămâne tot spațiul."""
         self.lateral = Sticla(raza=22, opacitate=0.5)
+        self.lateral.setFixedWidth(84)
         nav = W.QVBoxLayout(self.lateral)
-        nav.setContentsMargins(10, 14, 10, 14)
-        nav.setSpacing(4)
+        nav.setContentsMargins(8, 12, 8, 12)
+        nav.setSpacing(6)
+        nav.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         self.butoane_nav = W.QButtonGroup(self)
         self.indicator_nav = IndicatorSelectie(self.lateral)
-        for index, (titlu, simbol) in enumerate(PAGINI):
-            b = ButonAnimat(titlu, raza=12)
-            b.setObjectName("nav")
-            b.setCheckable(True)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setProperty("titlu", titlu)
-            b.setAccessibleName(titlu)
-            icon = icoana(simbol, ICON)
-            icon.addPixmap(icoana(simbol, ACCENT).pixmap(QtCore.QSize(20, 20), 2.0),
-                           QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.On)
-            b.setIcon(icon)
-            b.setIconSize(QtCore.QSize(20, 20))
+
+        def adauga(index):
+            titlu, scurt, simbol = PAGINI[index]
+            b = ButonNav(scurt, titlu, simbol)
+            b.setToolTip(f"{titlu}\n{DESCRIERI_NAV[index]}")
             self.butoane_nav.addButton(b, index)
-            nav.addWidget(b)
+            nav.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
+            b.installEventFilter(self)   # capsula urmărește butonul activ când layout-ul îl mută
+            return b
 
-        nav.addSpacing(18)
-        self.sectiune_module = W.QWidget()
-        sm = W.QVBoxLayout(self.sectiune_module)
-        sm.setContentsMargins(0, 0, 0, 0)
-        sm.setSpacing(2)
-        sm.addWidget(text_label("STARE MODULE", "sectiuneNav"))
-        self.pastile_module = {}
-        for cheie, nume in (("m1", "1 · Baze de date"), ("m2", "2 · Grafuri"), ("m3", "3 · Clustering"),
-                            ("m4", "4 · Interfață & API")):
-            rand = StareModul(nume)
-            self.pastile_module[cheie] = rand
-            sm.addWidget(rand)
-        nav.addWidget(self.sectiune_module)
-        self._actualizeaza_stare_module()
-
+        for index in ORDINE_NAV:
+            adauga(index)
         nav.addStretch()
+        # Starea modulelor nu mai ocupă loc în meniu: bulina arată câte rulează pe date demo,
+        # iar lista completă apare în tooltip și pe pagina „Module echipă”.
+        self.buton_module = adauga(4)
+        self._actualizeaza_stare_module()
         return self.lateral
-
-    def _aplica_compact(self, compact: bool):
-        """Sub ~1320 px, bara laterală păstrează doar iconițele, ca hărții să-i rămână loc."""
-        if compact == self.compact:
-            return
-        self.compact = compact
-        self.lateral.setFixedWidth(64 if compact else 224)
-        for b in self.butoane_nav.buttons():
-            titlu = b.property("titlu")
-            b.setText("" if compact else titlu)
-            b.setToolTip(titlu if compact else "")
-        self.sectiune_module.setVisible(not compact)
 
     def _pozitioneaza_indicator(self, animat: bool = False):
         buton = self.butoane_nav.checkedButton()
         if buton is not None:
             self.indicator_nav.muta_la(buton.geometry(), animat)
 
+    def eventFilter(self, obj, event):
+        if (event.type() in (QtCore.QEvent.Type.Move, QtCore.QEvent.Type.Resize)
+                and obj is self.butoane_nav.checkedButton()):
+            self._pozitioneaza_indicator()
+        return super().eventFilter(obj, event)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, "lateral"):
-            self._aplica_compact(self.width() < LATIME_COMPACTA)
             QtCore.QTimer.singleShot(0, self._pozitioneaza_indicator)
 
     def showEvent(self, event):
         super().showEvent(event)
+        coloreaza_bara_titlu(self)
         QtCore.QTimer.singleShot(0, self._pozitioneaza_indicator)
 
     def _pagina(self, constructor):
@@ -277,77 +284,112 @@ class FereastraDispecerat(W.QMainWindow):
         self.nr_curieri = Stepper("Curieri")
         self.nr_curieri.setRange(1, len(config.CULORI_ZONE))
         self.nr_curieri.setValue(config.NR_CURIERI)
-        self.nr_curieri.setToolTip("Numărul de curieri: comenzile se împart în tot atâtea zone.")
+        self.nr_curieri.setToolTip("Curieri disponibili\nFiecare curier primește o zonă. Se aplică la următoarea grupare. "
+                                   "Merge și cu săgețile ↑ ↓.")
         self.btn_grupeaza = buton("Grupează", "grup")
-        self.btn_grupeaza.setToolTip("Modulul 3: împarte comenzile depozitului pe curieri (zone).")
+        self.btn_grupeaza.setToolTip("Pasul 1 · Grupează\nÎmparte comenzile pe curieri: fiecare primește o zonă cu "
+                                     "comenzi apropiate. O grupare nouă șterge rutele de până acum.")
+        self.btn_grupeaza.setProperty("motivInactiv", "Depozitul ales nu are comenzi.")
         self.btn_grupeaza.clicked.connect(lambda: self._planifica(rute=False, regrupeaza=True))
         self.btn_ruta = buton("Optimizează", "ruta")
-        self.btn_ruta.setToolTip("Modulul 2: recalculează rutele zonelor existente (A*, cost distanță + pantă + vreme).")
+        self.btn_ruta.setToolTip("Pasul 2 · Optimizează\nPăstrează zonele și caută cel mai bun traseu pentru fiecare "
+                                 "curier: scurt, cu urcări puține, potrivit vremii.")
+        self.btn_ruta.setProperty("motivInactiv", "Mai întâi Grupează (pasul 1).")
         self.btn_ruta.clicked.connect(lambda: self._planifica(rute=True, regrupeaza=False))
         self.btn_export = buton("Export", "export")
+        self.btn_export.setToolTip("Fișă de livrare\nSalvează traseul fiecărui curier, cu ordinea opririlor, ca HTML sau PDF.")
+        self.btn_export.setProperty("motivInactiv", "Depozitul ales nu are comenzi.")
         meniu = meniu_sticla(self.btn_export)
         meniu.addAction("Fișă de livrare HTML…", lambda: self._exporta("html"))
         meniu.addAction("Fișă de livrare PDF…", lambda: self._exporta("pdf"))
         self.btn_export.setMenu(meniu)
         self.btn_planifica = buton("Planifică", "magie", "principal", "#ffffff")
-        self.btn_planifica.setToolTip("Grupează comenzile pe curieri și calculează câte o rută pentru fiecare.")
-        self.btn_planifica.clicked.connect(lambda: self._planifica(rute=True, regrupeaza=True))
+        self.btn_planifica.setToolTip("Pasul 3 · Planifică\nConfirmă planul: comenzile din zone primesc curierul "
+                                      "și starea „Alocată”.")
+        self.btn_planifica.clicked.connect(self._confirma_plan)
         self._stralucire = UmbraRapida(self.btn_planifica, 18, "#1f9640", blur=14, dy=5, alfa=110)
         self.btn_planifica.setGraphicsEffect(self._stralucire)
         self.subtitlu_harta = self._antet_pagina(
             layout, "Hartă și rute", "",
             [self.nr_curieri, self.btn_grupeaza, self.btn_ruta, self.btn_export, self.btn_planifica])
 
-        kpi = W.QHBoxLayout()
-        kpi.setSpacing(12)
+        # O singură grilă cu 4 coloane egale: indicatorii pe primul rând, harta (3 coloane) și
+        # coloana de carduri (ultima) dedesubt. Așa coloana din dreapta are exact lățimea ultimului indicator.
+        grila = W.QGridLayout()
+        grila.setHorizontalSpacing(14)
+        grila.setVerticalSpacing(14)
         self.ind_plan = {
             "comenzi": Kpi("colet", "Comenzi", ("#4ade80", "#16a34a")),
             "zone": Kpi("grup", "Zone / curieri", ("#d08cff", "#9b40e8")),
             "dist": Kpi("ruta", "Distanță totală", ("#5ab4ff", "#0a6cf0")),
             "timp": Kpi("ceas", "Cel mai lung traseu", ("#ffbd4a", "#f27b00")),
         }
-        for k in self.ind_plan.values():
-            kpi.addWidget(k, 1)
-        layout.addLayout(kpi)
+        for coloana, k in enumerate(self.ind_plan.values()):
+            k.setMinimumWidth(0)
+            grila.addWidget(k, 0, coloana)
+            grila.setColumnStretch(coloana, 1)
 
-        corp = W.QHBoxLayout()
-        corp.setSpacing(14)
-        stanga = W.QVBoxLayout()
-        stanga.setSpacing(14)
-
-        harta_card, h = card((8, 8, 8, 6), 6, umbra=False, raza=24)
+        # Tabelul de comenzi stă pe pagina „Comenzi”; aici harta ocupă toată înălțimea.
+        harta_card, h = card((8, 8, 8, 6), 6, raza=24)
         self.harta = creeaza_harta()
         h.addWidget(self.harta, 1)
         h.addLayout(self._legenda())
-        harta_card.setMinimumHeight(340)
-        stanga.addWidget(harta_card, 3)
-
-        comenzi_card, c = card((16, 14, 16, 8), 6)
-        titlu = titlu_card("Comenzi", "colet")
-        self.rezumat_comenzi = text_label("", "mic")
-        titlu.insertWidget(2, self.rezumat_comenzi)
-        toate = buton("Toate comenzile", "sageata", "mic")
-        toate.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        toate.clicked.connect(lambda: self.butoane_nav.button(1).click())
-        titlu.addWidget(toate)
-        c.addLayout(titlu)
-        self.tabel_comenzi = Tabel(["Comandă", "Destinație", "Zonă", "ETA", "Stare"],
-                                   "Alege un depozit din bara de sus.", extinsa=1)
-        self.tabel_comenzi.setMinimumHeight(190)
-        c.addWidget(self.tabel_comenzi, 1)
-        stanga.addWidget(comenzi_card, 2)
-        corp.addLayout(stanga, 3)
+        harta_card.setMinimumHeight(420)
+        grila.addWidget(harta_card, 1, 0, 1, 3)
 
         dreapta = W.QVBoxLayout()
         dreapta.setSpacing(14)
         dreapta.setContentsMargins(0, 0, 0, 0)
         # Coloana din dreapta e doar un layout, nu un widget-container, ca umbrele cardurilor să nu fie tăiate.
-        for card_dreapta, intindere in ((self._card_ruta(), 0), (self._card_zone(), 1), (self._card_meteo(), 0)):
-            card_dreapta.setMinimumWidth(300)
-            card_dreapta.setMaximumWidth(372)
+        # Ordinea crește cu mărimea: vremea (mică), ruta, apoi zonele, care primesc tot spațiul rămas.
+        for card_dreapta, intindere in ((self._card_meteo(), 0), (self._card_ruta(), 0), (self._card_zone(), 1)):
+            card_dreapta.setMinimumWidth(0)
             dreapta.addWidget(card_dreapta, intindere)
-        corp.addLayout(dreapta, 1)
-        layout.addLayout(corp, 1)
+        grila.addLayout(dreapta, 1, 3)
+        grila.setRowStretch(1, 1)
+        layout.addLayout(grila, 1)
+        self._straturi_goale()
+
+    def _straturi_goale(self):
+        """Panourile care se umplu abia după grupare / rute primesc un strat „încă nimic aici”."""
+        self.gol = {cheie: StareGoala(self.ind_plan[cheie]) for cheie in ("zone", "dist", "timp")}
+        self.gol["ruta"] = StareGoala(self.card_ruta)
+        self.gol["zone_card"] = StareGoala(self.card_zone)
+        self._actualizeaza_straturi_goale()
+
+    def _actualizeaza_straturi_goale(self):
+        """Fiecare panou gol spune doar pasul de care depinde: zonele cer „Grupează”, rutele „Optimizează”."""
+        plan = self.plan
+        are_zone = bool(plan and plan.zone)
+        are_rute = bool(plan and plan.rute)
+        if plan is None:
+            lipsa = "Alege un depozit"
+        elif not plan.comenzi:
+            lipsa = "Nicio comandă"
+        else:
+            lipsa = "Grupează mai întâi"
+        for cheie in ("zone", "zone_card"):
+            self.gol[cheie].seteaza_text(lipsa)
+            self.gol[cheie].arata(not are_zone)
+        for cheie in ("dist", "timp", "ruta"):
+            self.gol[cheie].seteaza_text("Optimizează mai întâi" if are_zone else lipsa)
+            self.gol[cheie].arata(not are_rute)
+
+    def _confirma_plan(self):
+        """Pasul 3: planul e confirmat. Comenzile din zone, încă neplanificate, devin „Alocate”."""
+        plan = self.plan
+        if not plan or not plan.rute:
+            return
+        # `Comanda` e imuabilă (frozen): facem copii cu starea nouă
+        in_zone = {cid for z in plan.zone for cid in z.id_comenzi}
+        noi = [replace(c, stare="alocata") if c.id in in_zone and c.stare == "neplanificata" else c
+               for c in plan.comenzi]
+        alocate = sum(a is not b for a, b in zip(noi, plan.comenzi))
+        plan.comenzi = noi
+        self.plan_confirmat = True
+        self._randeaza()
+        self._ocupat(False)
+        self.status.showMessage(f"Plan confirmat · {len(plan.zone)} curieri · {alocate} comenzi alocate acum", 6000)
 
     def _legenda(self):
         row = W.QHBoxLayout()
@@ -366,9 +408,6 @@ class FereastraDispecerat(W.QMainWindow):
             row.addWidget(text_label(text, "mic"))
             row.addSpacing(10)
         row.addStretch()
-        tip = ("OpenStreetMap · hartă interactivă" if getattr(self.harta, "ESTE_INTERACTIVA", False)
-               else "Hartă offline · străzi OpenStreetMap din cache-ul modulului 1")
-        row.addWidget(text_label(tip, "mic"))
         return row
 
     def _card_ruta(self):
@@ -396,10 +435,8 @@ class FereastraDispecerat(W.QMainWindow):
 
     def _card_zone(self):
         panel, p = card((14, 12, 14, 12), 8)
-        titlu = titlu_card("Zone", "zone")
-        self.detaliu_zone = text_label("", "mic")
-        titlu.addWidget(self.detaliu_zone)
-        p.addLayout(titlu)
+        self.card_zone = panel
+        p.addLayout(titlu_card("Zone", "zone"))
         self.lista_zone = W.QVBoxLayout()
         self.lista_zone.setSpacing(6)
         p.addLayout(self.lista_zone)
@@ -613,9 +650,24 @@ class FereastraDispecerat(W.QMainWindow):
         for b in (self.btn_planifica, self.btn_grupeaza, self.btn_ruta):
             b.seteaza_incarcare(ocupat and b is buton)
         are_comenzi = not ocupat and self.plan is not None and bool(self.plan.comenzi)
-        for b in (self.btn_planifica, self.btn_grupeaza, self.btn_export):
+        are_zone = are_comenzi and bool(self.plan.zone)
+        are_rute = are_zone and bool(self.plan.rute)
+        # pașii merg în ordine: 1 Grupează → 2 Optimizează → 3 Planifică (confirmă)
+        for b in (self.btn_grupeaza, self.btn_export):
             b.setEnabled(are_comenzi)
-        self.btn_ruta.setEnabled(are_comenzi and bool(self.plan.zone))
+        self.btn_ruta.setEnabled(are_zone)
+        confirmat = getattr(self, "plan_confirmat", False)
+        self.btn_planifica.setEnabled(are_rute and not confirmat)
+        if not are_comenzi:
+            motiv = "Depozitul ales nu are comenzi."
+        elif not are_zone:
+            motiv = "Mai întâi Grupează (pasul 1), apoi Optimizează (pasul 2)."
+        elif not are_rute:
+            motiv = "Mai întâi Optimizează (pasul 2)."
+        else:
+            motiv = "Planul e deja confirmat. Pentru un plan nou, Grupează din nou."
+        self.btn_planifica.setProperty("motivInactiv", motiv)
+        self.btn_grupeaza.setProperty("motivInactiv", "Depozitul ales nu are comenzi.")
         self._stralucire.setEnabled(self.btn_planifica.isEnabled() or self.btn_planifica._incarca)
         self.selector.setEnabled(not ocupat and bool(self.depozite))
         if ocupat:
@@ -702,12 +754,14 @@ class FereastraDispecerat(W.QMainWindow):
             tile.seteaza_nuanta(ACCENT_VIU if depozit and id_d == depozit.id else None)
         if depozit is None:
             self.plan = None
+            self.plan_confirmat = False
             self._randeaza()
             return
         self._ocupat(True, "Se încarcă comenzile…")
 
         def gata(comenzi):
             self.plan = Planificare(depozit, comenzi, meteo=self.meteo_curenta)
+            self.plan_confirmat = False
             self._ocupat(False)
             self.status.showMessage(f"{depozit.nume}: {len(comenzi)} comenzi", 4000)
             self._randeaza()
@@ -735,6 +789,7 @@ class FereastraDispecerat(W.QMainWindow):
 
         def gata(r):
             plan.zone, plan.rute = r
+            self.plan_confirmat = False   # zone sau rute noi: planul trebuie confirmat din nou
             plan.meteo = self.meteo_curenta
             self.zona_activa = None
             self._ocupat(False)
@@ -744,7 +799,7 @@ class FereastraDispecerat(W.QMainWindow):
             self.status.showMessage(mesaj, 5000)
             self._randeaza()
 
-        buton = self.btn_planifica if rute and regrupeaza else (self.btn_ruta if rute else self.btn_grupeaza)
+        buton = self.btn_ruta if rute else self.btn_grupeaza
         self._ocupat(True, "Se calculează rutele…" if rute else "Se grupează comenzile…", buton)
         self._ruleaza(lucreaza, gata=gata)
 
@@ -814,10 +869,16 @@ class FereastraDispecerat(W.QMainWindow):
             self._selecteaza_zona(id_zona)
 
     def _actualizeaza_stare_module(self):
-        for cheie, impl in (("m1", self.sursa), ("m2", self.rutare), ("m3", self.grupare)):
-            demo = servicii.este_demo(impl)
-            self.pastile_module[cheie].seteaza("demo" if demo else "conectat", "#ff9500" if demo else ACCENT_VIU)
-        self.pastile_module["m4"].seteaza("activ", ACCENT_VIU)
+        stari = {cheie: ("demo" if servicii.este_demo(impl) else "conectat")
+                 for cheie, impl in (("m1", self.sursa), ("m2", self.rutare), ("m3", self.grupare))}
+        stari["m4"] = "activ"
+        nr_demo = sum(s == "demo" for s in stari.values())
+        self.buton_module.seteaza_bulina(nr_demo)
+        text = {"demo": "date demo", "conectat": "conectat", "activ": "activ"}
+        linii = "\n".join(f"{'○' if s == 'demo' else '●'}  {NUME_MODULE[c]}: {text[s]}" for c, s in stari.items())
+        rezumat = (f"{nr_demo} din 4 module folosesc încă date demo." if nr_demo else "Toate modulele sunt conectate.")
+        self.buton_module.setToolTip(f"Module echipă\n{rezumat}\n{linii}")
+        self.buton_module.setAccessibleDescription(f"{nr_demo} module rulează pe date demo")
 
     # ============================================================ randare
 
@@ -864,8 +925,6 @@ class FereastraDispecerat(W.QMainWindow):
             self.subtitlu_harta.setText("Alege un depozit din bara de sus.")
 
         mesaj = ("Alege un depozit din bara de sus." if not plan else "Acest depozit nu are comenzi alocate.")
-        self.tabel_comenzi.umple([self._rand_comanda(c) for c in sortate], mesaj)
-        self.rezumat_comenzi.setText(f"{len(comenzi)} · {plan.depozit.nume}" if plan else "")
 
         # pagina Comenzi: rânduri-titlu pe zone
         self._grupuri_comenzi = []
@@ -899,7 +958,6 @@ class FereastraDispecerat(W.QMainWindow):
         # lista zonelor
         _goleste(self.lista_zone)
         if plan and plan.zone:
-            self.detaliu_zone.setText("clic pentru a evidenția")
             for i, z in enumerate(plan.zone):
                 r = plan.rute.get(z.id)
                 detalii = f"{len(z.id_comenzi)} comenzi" + (
@@ -907,13 +965,11 @@ class FereastraDispecerat(W.QMainWindow):
                 elem = ElementZona(z.id, culoare_zona(i), detalii, export.format_durata(r.durata_s) if r else "—")
                 elem.apasat.connect(self._selecteaza_zona)
                 self.lista_zone.addWidget(elem)
-        else:
-            self.detaliu_zone.setText("")
-            self.lista_zone.addWidget(text_label("Apasă „Planifică” pentru a împărți comenzile pe curieri.", "mic",
-                                                 wrap=True))
+        # fără zone, cardul arată stratul „Comenzile nu sunt împărțite încă” (vezi _actualizeaza_straturi_goale)
 
         self._umple_zone()
         self._randeaza_ruta()
+        self._actualizeaza_straturi_goale()
 
     def _rand_comanda(self, c, extins=False):
         plan = self.plan
@@ -1028,7 +1084,8 @@ class FereastraDispecerat(W.QMainWindow):
             self.meteo_temp.setText("—°")
             self.meteo_desc.setText("API indisponibil")
             self.meteo_live.seteaza("offline", "#ff3b30", punct=True)
-            self.meteo_live.setToolTip(eroare or "")
+            self.meteo_live.setToolTip("Vremea nu s-a putut încărca\nRutele se calculează fără penalizare de vreme. "
+                                       "Se încearcă din nou peste 10 minute." + (f"\n{eroare}" if eroare else ""))
             self.pastila_meteo_sus.seteaza("Vreme indisponibilă", "alerta", "#b42318")
             self._nota_meteo("Fără date meteo: rutele se calculează fără penalizare (×1,00).", avertisment=True)
             for v in self.meteo_detalii.values():
@@ -1046,7 +1103,8 @@ class FereastraDispecerat(W.QMainWindow):
         self.meteo_detalii["umid"].setText(f"{m.umiditate_pct:.0f}%")
         self.meteo_detalii["prec"].setText(f"{export.format_nr(m.precipitatii_mm)} mm")
         self.meteo_live.seteaza(f"live {datetime.now():%H:%M}", ACCENT_VIU, punct=True)
-        self.meteo_live.setToolTip("")
+        self.meteo_live.setToolTip(f"Vreme live · Open-Meteo\nActualizată la {datetime.now():%H:%M}, apoi la fiecare "
+                                   "10 minute. Ploaia, ninsoarea, vântul puternic și înghețul lungesc rutele.")
         self.pastila_meteo_sus.seteaza(f"{m.temperatura_c:.0f}° · {m.descriere}", simbol, culoare)
         if m.factor_penalizare > 1:
             motive = ", ".join(meteo.motive_penalizare(m))

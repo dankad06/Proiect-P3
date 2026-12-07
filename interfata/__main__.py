@@ -1,7 +1,7 @@
 import sys
 
 from . import __version__
-from .componente import ASSETS, tema_luminoasa
+from .componente import ASSETS, BalonInfo, tema_luminoasa
 from .fereastra import FereastraDispecerat
 from .qt import QtGui, QtWidgets
 
@@ -20,6 +20,7 @@ def main():
     app.setApplicationVersion(__version__)
     app.setWindowIcon(QtGui.QIcon(str(ASSETS / "emblema.svg")))
     tema_luminoasa(app)
+    BalonInfo.instaleaza(app)
     window = FereastraDispecerat()
     window.afiseaza()
     return app.exec()

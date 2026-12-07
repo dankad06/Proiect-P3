@@ -26,6 +26,28 @@ TEXT_2 = "#5E5E63"        # text secundar · 6,4:1
 TEXT_3 = "#8E8E93"        # doar decorativ / dezactivat
 ICON = "#3A3A3C"
 AVERTISMENT = "#B25000"   # portocaliu închis pentru text · 5,0:1
+CULOARE_SUS = "#EEF6F1"   # bara de titlu Windows și marginea de sus a fundalului, ca trecerea să fie lină
+
+
+def coloreaza_bara_titlu(fereastra: W.QWidget, culoare: str = CULOARE_SUS):
+    """Windows 11: bara de titlu și conturul ferestrei iau culoarea fundalului, nu albul sistemului.
+
+    Pe Windows 10 sau alte sisteme apelul nu face nimic.
+    """
+    import sys
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        c = QtGui.QColor(culoare)
+        colorref = ctypes.c_int(c.red() | (c.green() << 8) | (c.blue() << 16))   # 0x00BBGGRR
+        text = ctypes.c_int(0x001F1D1D)
+        hwnd = ctypes.c_void_p(int(fereastra.winId()))
+        dwm = ctypes.windll.dwmapi
+        for atribut, valoare in ((35, colorref), (34, colorref), (36, text)):   # caption, border, text
+            dwm.DwmSetWindowAttribute(hwnd, atribut, ctypes.byref(valoare), ctypes.sizeof(valoare))
+    except (AttributeError, OSError):
+        pass
 
 # Iconițe liniare 24×24 (stil Lucide), desenate cu culoarea cerută.
 ICONITE = {
@@ -271,6 +293,404 @@ def meniu_sticla(parinte: W.QWidget) -> W.QMenu:
     return meniu
 
 
+class _ListaSticla(W.QWidget):
+    """Fereastra pop-up a lui `SelectorSticla`: card de sticlă cu umbră, desenat în întregime aici.
+
+    Animații: la deschidere cardul apare (fade) și coboară puțin, iar rândurile intră pe rând;
+    capsula de hover alunecă de la un rând la altul; la închidere totul se stinge rapid.
+    """
+
+    MARGINE = 16      # loc pentru umbră în jurul cardului
+    PAD = 6           # spațiu în card, în jurul rândurilor
+    RAND = 42         # înălțimea unui rând
+    RAZA = 14
+
+    def __init__(self, selector: "SelectorSticla"):
+        super().__init__(selector, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint
+                         | Qt.WindowType.NoDropShadowWindowHint)
+        self.selector = selector
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._p = 0.0                 # 0 → 1: progresul deschiderii
+        self._inchide = False
+        self._hover = -1
+        self._hy = 0.0                # poziția (animată) a capsulei de hover, în rânduri
+        self._ho = 0.0                # opacitatea capsulei
+        self._anim = _animatie(self, 260, self._la_progres)
+        self._anim.finished.connect(self._la_final)
+        self._anim_hy = _animatie(self, 170, lambda v: self._seteaza("_hy", v))
+        self._anim_ho = _animatie(self, 140, lambda v: self._seteaza("_ho", v))
+        self._icon_depozit = icoana("depozit", TEXT_2, 18)
+        self._icon_activ = icoana("depozit", ACCENT, 18)
+        self._icon_bifa = icoana("bifa", ACCENT, 18, 2.2)
+
+    # ------------------------------------------------------------ deschidere / închidere
+    def deschide(self):
+        n = self.selector.count()
+        latime = self.selector.width() + 2 * self.MARGINE
+        inaltime = n * self.RAND + 2 * self.PAD + 2 * self.MARGINE
+        self.resize(latime, inaltime)
+        sus = self.selector.mapToGlobal(QtCore.QPoint(-self.MARGINE, self.selector.height() + 6 - self.MARGINE))
+        ecran = (self.selector.screen() or W.QApplication.primaryScreen()).availableGeometry()
+        if sus.y() + inaltime > ecran.bottom():   # nu încape dedesubt: deasupra câmpului
+            sus = self.selector.mapToGlobal(QtCore.QPoint(-self.MARGINE, -inaltime + self.MARGINE - 6))
+        self.move(sus)
+        curent = self.selector.currentIndex()
+        self._hover = curent
+        self._hy, self._ho = float(max(curent, 0)), 1.0 if curent >= 0 else 0.0
+        self._inchide = False
+        self.show()
+        self.setFocus()
+        self._anim.setDuration(260)
+        _porneste(self._anim, self._p, 1.0)
+
+    def inchide(self):
+        if not self.isVisible() or self._inchide:
+            return
+        self._inchide = True
+        self._anim.setDuration(130)
+        _porneste(self._anim, self._p, 0.0)
+
+    def _la_progres(self, v):
+        self._p = v
+        self.setWindowOpacity(min(1.0, v * 1.4))
+        self.update()
+
+    def _la_final(self):
+        if self._inchide:
+            self.hide()
+
+    def hideEvent(self, event):   # și când Qt închide pop-up-ul la un clic în afara lui
+        self._p = 0.0
+        self._inchide = False
+        self.selector._la_inchidere()
+        super().hideEvent(event)
+
+    # ------------------------------------------------------------ interacțiune
+    def _seteaza(self, nume, valoare):
+        setattr(self, nume, valoare)
+        self.update()
+
+    def _card(self) -> QtCore.QRectF:
+        return QtCore.QRectF(self.rect()).adjusted(self.MARGINE, self.MARGINE, -self.MARGINE, -self.MARGINE)
+
+    def _rand_la(self, pos) -> int:
+        y = pos.y() - self.MARGINE - self.PAD
+        if not self._card().contains(QtCore.QPointF(pos)) or y < 0:
+            return -1
+        i = int(y // self.RAND)
+        return i if i < self.selector.count() else -1
+
+    def _muta_hover(self, i):
+        if i == self._hover:
+            return
+        if i >= 0:
+            if self._ho < 0.05:      # apare direct pe rând, fără să alunece de departe
+                self._hy = float(i)
+            else:
+                _porneste(self._anim_hy, self._hy, float(i))
+            _porneste(self._anim_ho, self._ho, 1.0)
+        else:
+            _porneste(self._anim_ho, self._ho, 0.0)
+        self._hover = i
+
+    def mouseMoveEvent(self, event):
+        self._muta_hover(self._rand_la(event.position().toPoint()))
+
+    def leaveEvent(self, event):
+        self._muta_hover(self.selector.currentIndex())
+
+    def mousePressEvent(self, event):
+        i = self._rand_la(event.position().toPoint())
+        if i >= 0:
+            self._alege(i)
+        elif not self._card().contains(event.position()):
+            self.inchide()
+
+    def keyPressEvent(self, event):
+        n = self.selector.count()
+        k = event.key()
+        if k in (Qt.Key.Key_Down, Qt.Key.Key_Up) and n:
+            pas = 1 if k == Qt.Key.Key_Down else -1
+            self._muta_hover((max(self._hover, 0) + pas) % n if self._hover >= 0 else 0)
+        elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space) and self._hover >= 0:
+            self._alege(self._hover)
+        elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Tab):
+            self.inchide()
+
+    def _alege(self, i):
+        self.selector.setCurrentIndex(i)
+        self.update()
+        QtCore.QTimer.singleShot(90, self.inchide)   # se vede bifa mutată, apoi lista se stinge
+
+    # ------------------------------------------------------------ desen
+    def paintEvent(self, event):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        ease = self._p
+        p.translate(0, -8 * (1 - ease))
+        card = self._card()
+        # umbră moale: straturi concentrice tot mai slabe
+        for i in range(12, 0, -1):
+            umbra = QtGui.QColor(20, 40, 30, int(5 * (1 - i / 13)))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(umbra)
+            p.drawRoundedRect(card.adjusted(-i, -i + 4, i, i + 4), self.RAZA + i, self.RAZA + i)
+        cale = QtGui.QPainterPath()
+        cale.addRoundedRect(card, self.RAZA, self.RAZA)
+        corp = QtGui.QLinearGradient(0, card.top(), 0, card.bottom())
+        corp.setColorAt(0, QtGui.QColor(255, 255, 255, 252))
+        corp.setColorAt(1, QtGui.QColor(248, 251, 249, 246))
+        p.fillPath(cale, corp)
+        p.setPen(QtGui.QPen(QtGui.QColor(18, 40, 28, 30), 1))
+        p.drawPath(cale)
+        p.setClipPath(cale)
+
+        x = card.left() + self.PAD
+        latime = card.width() - 2 * self.PAD
+        y0 = card.top() + self.PAD
+        curent = self.selector.currentIndex()
+        # capsula de hover / selecție, care alunecă
+        if self._ho > 0.01:
+            r = QtCore.QRectF(x, y0 + self._hy * self.RAND, latime, self.RAND)
+            fond = QtGui.QColor(52, 199, 89, int(46 * self._ho))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(fond)
+            p.drawRoundedRect(r.adjusted(0, 1, 0, -1), 10, 10)
+
+        f = QtGui.QFont(self.selector.font())
+        f.setPixelSize(14)
+        for i in range(self.selector.count()):
+            # rândurile intră pe rând: fiecare începe puțin după cel de deasupra
+            a = max(0.0, min(1.0, ease * 1.8 - i * 0.18))
+            if a <= 0:
+                continue
+            p.setOpacity(a)
+            r = QtCore.QRectF(x, y0 + i * self.RAND + 6 * (1 - a), latime, self.RAND)
+            activ = i == curent
+            (self._icon_activ if activ else self._icon_depozit).paint(
+                p, QtCore.QRect(int(r.left() + 12), int(r.center().y() - 9), 18, 18))
+            f.setWeight(QtGui.QFont.Weight.Bold if activ else QtGui.QFont.Weight.DemiBold)
+            p.setFont(f)
+            p.setPen(QtGui.QColor("#17602b") if activ else QtGui.QColor(TEXT))
+            text_r = r.adjusted(40, 0, -40, 0)
+            text = p.fontMetrics().elidedText(self.selector.itemText(i), Qt.TextElideMode.ElideRight, int(text_r.width()))
+            p.drawText(text_r, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
+            if activ:
+                self._icon_bifa.paint(p, QtCore.QRect(int(r.right() - 30), int(r.center().y() - 9), 18, 18))
+        p.setOpacity(1.0)
+
+
+class SelectorSticla(W.QComboBox):
+    """Listă derulantă în stilul aplicației. Folosiți-o pentru orice listă derulantă din program.
+
+    Păstrează tot ce are un QComboBox (addItem, currentIndex, semnale), dar lista e a noastră:
+    se deschide mereu sub câmp, animat, cu bifă la elementul ales; săgeata câmpului se rotește.
+    """
+
+    def __init__(self, parinte: W.QWidget | None = None):
+        super().__init__(parinte)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._lista = _ListaSticla(self)
+        self._rot = 0.0
+        self._anim_rot = _animatie(self, 220, lambda v: (setattr(self, "_rot", v), self.update()))
+        self._deschis_la = 0
+
+    def showPopup(self):
+        if not self.count():
+            return
+        # un clic pe câmp cât lista e deschisă o închide (Qt) și apoi ar redeschide-o imediat
+        if QtCore.QDateTime.currentMSecsSinceEpoch() - self._deschis_la < 250:
+            return
+        self._seteaza_deschis(True)
+        self._lista.deschide()
+
+    def hidePopup(self):
+        self._lista.inchide()
+
+    def _la_inchidere(self):
+        self._deschis_la = QtCore.QDateTime.currentMSecsSinceEpoch()
+        self._seteaza_deschis(False)
+
+    def _seteaza_deschis(self, deschis: bool):
+        self.setProperty("deschis", deschis)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        _porneste(self._anim_rot, self._rot, 180.0 if deschis else 0.0)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        # săgeata, desenată aici ca să se poată roti
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.translate(self.width() - 20, self.height() / 2)
+        p.rotate(self._rot)
+        culoare = QtGui.QColor(ACCENT if self.property("deschis") else ICON)
+        p.setPen(QtGui.QPen(culoare, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(-4.5, -2), QtCore.QPointF(0, 2.5), QtCore.QPointF(4.5, -2)]))
+
+
+# ------------------------------------------------------------------ balon de informații (tooltip)
+
+
+class BalonInfo(W.QWidget):
+    """Tooltip-ul aplicației: card de sticlă cu umbră, un titlu, o explicație și o săgeată spre element.
+
+    Textul vine din `setToolTip` obișnuit: prima linie e titlul, restul e explicația.
+    Pe un element dezactivat, proprietatea `motivInactiv` spune de ce nu se poate apăsa.
+    Se instalează o dată, pe aplicație: `BalonInfo.instaleaza(app)`.
+    """
+
+    UMBRA = 12      # loc pentru umbră
+    VARF = 7        # înălțimea săgeții
+    LATIME_MAX = 300
+
+    _instanta: "BalonInfo | None" = None
+
+    @classmethod
+    def instaleaza(cls, app: W.QApplication):
+        if cls._instanta is None:
+            cls._instanta = cls()
+            app.installEventFilter(cls._instanta)
+        return cls._instanta
+
+    def __init__(self):
+        super().__init__(None, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint
+                         | Qt.WindowType.NoDropShadowWindowHint | Qt.WindowType.WindowTransparentForInput)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._tinta: W.QWidget | None = None
+        self._jos = True              # balonul stă sub element (săgeata în sus)
+        self._x_varf = 0.0
+        self._p = 0.0
+        self._anim = _animatie(self, 150, self._la_progres)
+        self._anim.finished.connect(lambda: self._p == 0 and self.hide())
+
+        self.titlu = W.QLabel()
+        self.titlu.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 700; background: transparent;")
+        self.corp = W.QLabel()
+        self.corp.setWordWrap(True)
+        self.corp.setStyleSheet(f"color: {TEXT_2}; font-size: 12px; background: transparent;")
+        self.motiv = W.QLabel()
+        self.motiv.setWordWrap(True)
+        self.motiv.setStyleSheet(f"color: {AVERTISMENT}; font-size: 12px; font-weight: 600; background: transparent;")
+        col = W.QVBoxLayout(self)
+        col.setSpacing(3)
+        col.addWidget(self.titlu)
+        col.addWidget(self.corp)
+        col.addWidget(self.motiv)
+
+    # ------------------------------------------------------------ când apare / dispare
+    def eventFilter(self, obj, event):
+        tip = event.type()
+        E = QtCore.QEvent.Type
+        if tip == E.ToolTip and isinstance(obj, W.QWidget):
+            text = obj.toolTip()
+            if text and obj.isVisible():
+                self.arata(obj, text)
+                return True          # fără tooltip-ul standard al Qt
+            self.ascunde()
+            return False
+        if tip in (E.Leave, E.MouseButtonPress, E.Wheel, E.KeyPress, E.Hide, E.WindowDeactivate) \
+                and self.isVisible() and (tip != E.Leave or obj is self._tinta):
+            self.ascunde()
+        return False
+
+    def arata(self, tinta: W.QWidget, text: str):
+        titlu, _, corp = text.strip().partition("\n")
+        self.titlu.setText(titlu)
+        self.corp.setText(corp.strip())
+        self.corp.setVisible(bool(corp.strip()))
+        motiv = tinta.property("motivInactiv") if not tinta.isEnabled() else None
+        self.motiv.setText(str(motiv) if motiv else "")
+        self.motiv.setVisible(bool(motiv))
+        # lățimea: cât cere cel mai lung rând, cel mult LATIME_MAX (altfel QLabel rupe textul prea devreme)
+        latime = 0
+        for eticheta in (self.titlu, self.corp, self.motiv):
+            eticheta.ensurePolished()
+            fm = eticheta.fontMetrics()
+            latime = max([latime] + [fm.horizontalAdvance(r) for r in eticheta.text().split("\n")])
+        latime = min(self.LATIME_MAX, latime + 2)
+        for eticheta in (self.titlu, self.corp, self.motiv):
+            eticheta.setFixedWidth(latime)
+
+        schimbat = tinta is not self._tinta or not self.isVisible()
+        self._tinta = tinta
+        # loc pentru umbră pe toate laturile, plus săgeata pe latura dinspre element (aflată după poziționare)
+        self.layout().setContentsMargins(self.UMBRA + 12, self.UMBRA + 9 + self.VARF, self.UMBRA + 12, self.UMBRA + 10)
+        self.adjustSize()
+        marime = self.sizeHint()
+        ecran = (tinta.screen() or W.QApplication.primaryScreen()).availableGeometry()
+        geo = QtCore.QRect(tinta.mapToGlobal(QtCore.QPoint(0, 0)), tinta.size())
+        # pe elementele late (hartă, câmpuri lungi) săgeata urmează mouse-ul, dar rămâne deasupra elementului
+        centru_x = (geo.center().x() if geo.width() < 260
+                    else max(geo.left() + 24, min(QtGui.QCursor.pos().x(), geo.right() - 24)))
+        x = centru_x - marime.width() // 2
+        x = max(ecran.left() + 4 - self.UMBRA, min(x, ecran.right() - marime.width() + self.UMBRA - 4))
+        y = geo.bottom() + 4 - self.UMBRA
+        self._jos = y + marime.height() <= ecran.bottom()
+        if not self._jos:   # nu încape dedesubt: deasupra, cu săgeata în jos
+            self.layout().setContentsMargins(self.UMBRA + 12, self.UMBRA + 9, self.UMBRA + 12, self.UMBRA + 10 + self.VARF)
+            self.adjustSize()
+            marime = self.sizeHint()
+            y = geo.top() - 4 - marime.height() + self.UMBRA
+        self.resize(marime)
+        self._x_varf = float(centru_x - x)
+        self._y_final = y
+        self.move(x, y)
+        if schimbat:
+            self._p = 0.0
+            self.show()
+            self.raise_()
+            _porneste(self._anim, 0.0, 1.0)
+        self.update()
+
+    def ascunde(self):
+        if self.isVisible() and self._anim.endValue() != 0.0:
+            self._anim.setDuration(110)
+            _porneste(self._anim, self._p, 0.0)
+            self._anim.setDuration(150)
+        self._tinta = None
+
+    def _la_progres(self, v):
+        self._p = v
+        self.setWindowOpacity(v)
+        if hasattr(self, "_y_final"):
+            self.move(self.x(), int(self._y_final + (4 if self._jos else -4) * (1 - v)))
+        self.update()
+
+    # ------------------------------------------------------------ desen
+    def paintEvent(self, event):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        u, v = self.UMBRA, self.VARF
+        card = QtCore.QRectF(self.rect()).adjusted(u, u + (v if self._jos else 0), -u, -u - (0 if self._jos else v))
+        raza = 12
+        cale = QtGui.QPainterPath()
+        cale.addRoundedRect(card, raza, raza)
+        vx = max(card.left() + raza + v, min(self._x_varf, card.right() - raza - v))
+        varf = QtGui.QPainterPath()
+        if self._jos:
+            varf.moveTo(vx - v, card.top() + 1)
+            varf.lineTo(vx, card.top() - v)
+            varf.lineTo(vx + v, card.top() + 1)
+        else:
+            varf.moveTo(vx - v, card.bottom() - 1)
+            varf.lineTo(vx, card.bottom() + v)
+            varf.lineTo(vx + v, card.bottom() - 1)
+        varf.closeSubpath()
+        forma = cale.united(varf)
+        for i in range(u, 0, -1):     # umbră moale
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(20, 40, 30, int(6 * (1 - i / (u + 1)))))
+            p.drawRoundedRect(card.adjusted(-i, -i + 3, i, i + 3), raza + i, raza + i)
+        p.fillPath(forma, QtGui.QColor(255, 255, 255, 250))
+        p.setPen(QtGui.QPen(QtGui.QColor(18, 40, 28, 34), 1))
+        p.drawPath(forma)
+
+
 # ------------------------------------------------------------------ suprafețe
 
 
@@ -312,6 +732,14 @@ class Fundal(W.QWidget):
                 c.setAlpha(alfa)
                 g.setColorAt(pozitie, c)
             p.fillRect(self.rect(), g)
+        # Sus, culorile se topesc treptat în culoarea barei de titlu Windows (vezi `CULOARE_SUS`),
+        # ca între bara de titlu și fereastră să nu fie o linie tăiată de la alb la colorat.
+        sus = QtGui.QLinearGradient(0, 0, 0, 120)
+        c = QtGui.QColor(CULOARE_SUS)
+        for pozitie, alfa in ((0, 255), (0.35, 150), (1, 0)):
+            c.setAlpha(alfa)
+            sus.setColorAt(pozitie, c)
+        p.fillRect(QtCore.QRect(0, 0, w, 120), sus)
         p.end()
         return pm
 
@@ -395,11 +823,42 @@ class UmbraRapida(W.QGraphicsEffect):
         self.drawSource(painter)
 
 
+class _StratUmbra(W.QWidget):
+    """Umbra unui card, desenată de un widget frate pus *sub* card (nu un QGraphicsEffect).
+
+    Cu un efect grafic, orice schimbare dintr-un card (hover, o cifră animată) redesena tot cardul
+    printr-o imagine intermediară, iar un QWebEngineView (harta) rămânea gol. Așa, cardul se desenează
+    normal, iar umbra e o imagine gata făcută, redesenată doar când cardul se mută sau se ridică.
+    """
+
+    def __init__(self, card: "Sticla", parinte: W.QWidget):
+        super().__init__(parinte)
+        self.card = card
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._generator = UmbraRapida(self, card.raza)   # doar pentru imaginea umbrei (cache inclus)
+        card.destroyed.connect(self.deleteLater)
+
+    def potriveste(self, blur: float, dy: float, alfa: int):
+        g = self._generator
+        g.blur, g.dy, g.alfa = blur, dy, alfa
+        b = int(blur)
+        self.setGeometry(self.card.geometry().adjusted(-b, -b + int(dy), b, b + int(dy)))
+        self.setVisible(not self.card.isHidden())
+        self.stackUnder(self.card)
+        self.update()
+
+    def paintEvent(self, event):
+        p = QtGui.QPainter(self)
+        pm = self._generator._umbra(QtCore.QSizeF(self.card.size()), self.devicePixelRatioF())
+        p.drawPixmap(0, 0, pm)
+
+
 class Sticla(W.QFrame):
     """Suprafață „liquid glass”: translucidă, mai luminoasă sus, cu muchie luminoasă și contur fin.
 
     `nuanta` colorează discret sticla (se schimbă animat), `interactiv=True` o „ridică” la hover.
-    `umbra=False` pentru suprafețele care conțin un QWebEngineView: efectele grafice îl lasă gol.
+    Umbra e un widget frate, sub card (`_StratUmbra`), deci merge și pentru cardul cu harta.
     """
 
     def __init__(self, raza: float = 22, opacitate: float = 0.6, umbra: bool = True, nuanta: str | None = None,
@@ -410,12 +869,12 @@ class Sticla(W.QFrame):
         self._forta_nuanta = 1.0 if nuanta else 0.0
         self._ridicare = 0.0
         self.setObjectName("sticla")
-        self._efect = None
-        if umbra:
-            self._efect = UmbraRapida(self, raza)
-            self.setGraphicsEffect(self._efect)
-            self._aplica_umbra()
-        self._anim_nuanta = _animatie(self, 340, self._la_nuanta)
+        self._are_umbra = umbra
+        self._strat_umbra: _StratUmbra | None = None
+        # schimbarea nuanței: de la culoarea afișată acum la cea nouă (și între două culori, nu doar on/off)
+        self._nuanta_de_la: tuple[QtGui.QColor | None, float] = (self._nuanta, self._forta_nuanta)
+        self._nuanta_spre: tuple[QtGui.QColor | None, float] = (self._nuanta, self._forta_nuanta)
+        self._anim_nuanta = _animatie(self, 200, self._la_nuanta)
         self._anim_ridicare = _animatie(self, 220, self._la_ridicare) if interactiv else None
 
     @property
@@ -423,12 +882,50 @@ class Sticla(W.QFrame):
         return self._nuanta if self._forta_nuanta > 0 else None
 
     def _aplica_umbra(self):
-        if self._efect:
-            r = self._ridicare
-            self._efect.seteaza(blur=22 + 8 * r, dy=8 + 4 * r, alfa=int(36 + 24 * r))
+        if not self._are_umbra:
+            return
+        parinte = self.parentWidget()
+        if parinte is None:
+            return
+        if self._strat_umbra is None or self._strat_umbra.parentWidget() is not parinte:
+            if self._strat_umbra is not None:
+                self._strat_umbra.deleteLater()
+            self._strat_umbra = _StratUmbra(self, parinte)
+        r = self._ridicare
+        self._strat_umbra.potriveste(blur=22 + 8 * r, dy=8 + 4 * r, alfa=int(36 + 24 * r))
 
-    def _la_nuanta(self, valoare):
-        self._forta_nuanta = valoare
+    # umbra urmează cardul: poziție, mărime, vizibilitate, părinte
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        self._aplica_umbra()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._aplica_umbra()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._aplica_umbra()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if self._strat_umbra is not None and self.isHidden():
+            self._strat_umbra.hide()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.Type.ParentChange:
+            self._aplica_umbra()
+
+    def _la_nuanta(self, t):
+        (c0, f0), (c1, f1) = self._nuanta_de_la, self._nuanta_spre
+        c0 = c0 or c1
+        c1 = c1 or c0
+        if c0 is not None:
+            self._nuanta = QtGui.QColor(int(c0.red() + (c1.red() - c0.red()) * t),
+                                        int(c0.green() + (c1.green() - c0.green()) * t),
+                                        int(c0.blue() + (c1.blue() - c0.blue()) * t))
+        self._forta_nuanta = f0 + (f1 - f0) * t
         self.update()
 
     def _la_ridicare(self, valoare):
@@ -437,13 +934,16 @@ class Sticla(W.QFrame):
         self.update()
 
     def seteaza_nuanta(self, nuanta: str | None, animat: bool = True):
-        if nuanta:
-            self._nuanta = QtGui.QColor(nuanta)
-        tinta = 1.0 if nuanta else 0.0
+        spre = (QtGui.QColor(nuanta) if nuanta else None, 1.0 if nuanta else 0.0)
+        if spre[1] == self._nuanta_spre[1] and (spre[0] is None or spre[0] == self._nuanta_spre[0]):
+            return
+        # pornește din ce se vede acum (chiar dacă o animație e la jumătate)
+        self._nuanta_de_la = (QtGui.QColor(self._nuanta) if self._nuanta is not None else None, self._forta_nuanta)
+        self._nuanta_spre = spre
         if animat and self.isVisible():
-            _porneste(self._anim_nuanta, self._forta_nuanta, tinta)
+            _porneste(self._anim_nuanta, 0.0, 1.0)
         else:
-            self._la_nuanta(tinta)
+            self._la_nuanta(1.0)
 
     def enterEvent(self, event):
         if self._anim_ridicare:
@@ -525,21 +1025,25 @@ def titlu_card(text: str, simbol: str | None = None, detaliu: str = "") -> W.QHB
 
 
 class Notificare(W.QWidget):
-    """Mesaj scurt, în stil HUD, care apare jos pe centru și dispare singur (înlocuiește bara de stare)."""
+    """Mesaj scurt care apare în bara de sus, în spațiul liber din stânga vremii, și dispare singur.
 
-    def __init__(self, parinte: W.QWidget):
+    Nu acoperă harta. Tipul se vede din semn: punct verde (gata), rotiță (se lucrează), punct roșu (eroare).
+    """
+
+    INALTIME = 34
+
+    def __init__(self, parinte: W.QWidget, ancora: W.QWidget | None = None):
         super().__init__(parinte)
+        self.ancora = ancora
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.text = ""
-        self._opacitate = W.QGraphicsOpacityEffect(self)
-        self._opacitate.setOpacity(0.0)
-        self.setGraphicsEffect(self._opacitate)
-        self._anim = QtCore.QPropertyAnimation(self._opacitate, b"opacity", self)
-        self._anim.setDuration(260)
-        self._anim.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
-        self._anim.valueChanged.connect(lambda _: self._pozitioneaza())
+        self.tip = "info"
+        self._p = 0.0
+        self._unghi = 0
+        self._anim = _animatie(self, 280, self._la_progres)
         self._anim.finished.connect(self._dupa_animatie)
         self._timer = QtCore.QTimer(self, singleShot=True, timeout=self.clearMessage)
+        self._rotire = QtCore.QTimer(self, interval=16, timeout=self._roteste)
         parinte.installEventFilter(self)
         self.hide()
 
@@ -552,48 +1056,210 @@ class Notificare(W.QWidget):
         return font_ui(13, QtGui.QFont.Weight.DemiBold)
 
     def _pozitioneaza(self):
+        parinte = self.parentWidget()
         fm = QtGui.QFontMetrics(self._font())
-        latime = min(fm.horizontalAdvance(self.text) + 44, self.parentWidget().width() - 40)
-        self.resize(latime, 38)
-        alunecare = int(16 * (1 - self._opacitate.opacity()))  # urcă ușor când apare, coboară când dispare
-        self.move((self.parentWidget().width() - latime) // 2, self.parentWidget().height() - 38 - 22 + alunecare)
+        dreapta = (self.ancora.geometry().left() - 10) if self.ancora else parinte.width() - 12
+        latime = min(fm.horizontalAdvance(self.text) + 64, max(120, dreapta - parinte.width() // 2))
+        self.resize(latime, self.INALTIME)
+        alunecare = int(14 * (1 - self._p))   # vine ușor din dreapta, pleacă tot spre dreapta
+        self.move(dreapta - latime + alunecare, (parinte.height() - self.INALTIME) // 2)
+
+    def _la_progres(self, v):
+        self._p = v
+        self._pozitioneaza()
+        self.update()
+
+    def _roteste(self):
+        self._unghi = (self._unghi + 9) % 360
+        self.update()
 
     def showMessage(self, text: str, ms: int = 0):
         self.text = text
+        self.tip = "eroare" if text.lower().startswith("eroare") else ("lucru" if not ms else "info")
+        if self.tip == "lucru":
+            self._rotire.start()
+        else:
+            self._rotire.stop()
         self._pozitioneaza()
         self.show()
         self.raise_()
-        self.update()
-        self._anim.stop()
-        self._anim.setStartValue(self._opacitate.opacity())
-        self._anim.setEndValue(1.0)
-        self._anim.start()
+        _porneste(self._anim, self._p, 1.0)
         if ms:
             self._timer.start(ms)
         else:
             self._timer.stop()
 
     def clearMessage(self):
-        self._anim.stop()
-        self._anim.setStartValue(self._opacitate.opacity())
-        self._anim.setEndValue(0.0)
-        self._anim.start()
+        _porneste(self._anim, self._p, 0.0)
 
     def _dupa_animatie(self):
-        if self._opacitate.opacity() < 0.01:
+        if self._p < 0.01:
+            self._rotire.stop()
             self.hide()
 
     def paintEvent(self, event):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.setOpacity(self._p)
         r = QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 60), 1))
-        p.setBrush(QtGui.QColor(28, 30, 32, 226))
+        culoare = {"eroare": "#d70015", "lucru": ACCENT, "info": ACCENT_VIU}[self.tip]
+        fundal = QtGui.QColor("#fff1f1") if self.tip == "eroare" else QtGui.QColor(255, 255, 255, 235)
+        p.setPen(QtGui.QPen(QtGui.QColor(18, 40, 28, 30), 1))
+        p.setBrush(fundal)
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        centru = QtCore.QPointF(r.left() + 19, r.center().y())
+        if self.tip == "lucru":
+            cerc = QtCore.QRectF(centru.x() - 6, centru.y() - 6, 12, 12)
+            p.setPen(QtGui.QPen(QtGui.QColor(0, 0, 0, 30), 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(cerc)
+            p.setPen(QtGui.QPen(QtGui.QColor(culoare), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawArc(cerc, -self._unghi * 16, 100 * 16)
+        else:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(culoare))
+            p.drawEllipse(centru, 4, 4)
         p.setFont(self._font())
-        p.setPen(QtGui.QColor("#ffffff"))
-        p.drawText(r.adjusted(18, 0, -18, 0), Qt.AlignmentFlag.AlignCenter,
-                   p.fontMetrics().elidedText(self.text, Qt.TextElideMode.ElideRight, int(r.width() - 36)))
+        p.setPen(QtGui.QColor("#8a0010" if self.tip == "eroare" else TEXT))
+        text_r = r.adjusted(34, 0, -16, 0)
+        p.drawText(text_r, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                   p.fontMetrics().elidedText(self.text, Qt.TextElideMode.ElideRight, int(text_r.width())))
+
+
+class StareGoala(W.QWidget):
+    """Strat peste un panou întreg care nu are încă date.
+
+    Stilul „sticlă mată cu pastilă”: conținutul panoului e ascuns (își păstrează locul), peste sticla
+    cardului vine un văl alb cu o nuanță discretă (mentă → cer → lavandă), iar în centru o pastilă albă
+    cu ⚠ și pasul de care depinde panoul („Grupează mai întâi”, „Optimizează mai întâi”).
+    Stratul nu se apasă și nu folosește efecte grafice: costă cât câteva umpleri de formă.
+    """
+
+    def __init__(self, card: W.QWidget):
+        super().__init__(card)
+        self.card = card
+        self.text = ""
+        self._avertizare = icoana_avertizare(16)
+        self._anim = _animatie(self, 260, self._la_opacitate)
+        self._anim.finished.connect(self._dupa_animatie)
+        self._opacitate = 1.0
+        self._ascunse: list[W.QWidget] = []
+        card.installEventFilter(self)
+        self.hide()
+
+    def seteaza_text(self, text: str):
+        if text != self.text:
+            self.text = text
+            self.setAccessibleName(f"Panou gol. {text}")
+            self.update()
+
+    # ------------------------------------------------------------ arată / ascunde
+    def arata(self, vizibil: bool):
+        if vizibil:
+            self._anim.stop()
+            self._opacitate = 1.0       # apare direct, gata desenat (fără să se vadă întâi un panou alb)
+            if not self.isVisible():
+                self._ascunde_continut(True)
+                self.setGeometry(self.card.rect())
+                self.show()
+            self.raise_()
+            self.update()
+        elif self.isVisible() and self._anim.endValue() != 0.0:
+            self._ascunde_continut(False)   # conținutul real apare sub stratul care se stinge
+            _porneste(self._anim, self._opacitate, 0.0)
+
+    def _ascunde_continut(self, da: bool):
+        """Cardurile sunt sticlă translucidă: imaginea estompată ar lăsa să se vadă textul real de dedesubt.
+        Așa că ascundem conținutul cât timp stratul e vizibil, păstrându-i locul în layout."""
+        if da:
+            self._ascunse = []
+            for w in self.card.findChildren(W.QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
+                if w is self or w.isHidden() or isinstance(w, _StratUmbra):
+                    continue
+                politica = w.sizePolicy()
+                politica.setRetainSizeWhenHidden(True)
+                w.setSizePolicy(politica)
+                w.hide()
+                self._ascunse.append(w)
+        else:
+            for w in self._ascunse:
+                try:
+                    w.show()
+                except RuntimeError:   # rândul a fost între timp șters
+                    pass
+            self._ascunse = []
+
+    def _la_opacitate(self, v):
+        self._opacitate = v
+        self.update()
+
+    def _dupa_animatie(self):
+        if self._opacitate <= 0.001:
+            self.hide()
+
+    def eventFilter(self, obiect, eveniment):
+        if eveniment.type() == QtCore.QEvent.Type.Resize and not self.isHidden():
+            self.setGeometry(self.card.rect())
+        return False
+
+    # ------------------------------------------------------------ desen
+    def paintEvent(self, event):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.setOpacity(self._opacitate)
+        r = QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        raza = getattr(self.card, "raza", 20)
+        cale = QtGui.QPainterPath()
+        cale.addRoundedRect(r, raza, raza)
+        p.setClipPath(cale)
+        p.fillPath(cale, QtGui.QColor(255, 255, 255, 110))
+        nuanta = QtGui.QLinearGradient(r.topLeft(), r.bottomRight())
+        nuanta.setColorAt(0, QtGui.QColor(52, 199, 89, 46))
+        nuanta.setColorAt(0.5, QtGui.QColor(90, 180, 255, 46))
+        nuanta.setColorAt(1, QtGui.QColor(182, 124, 255, 46))
+        p.fillPath(cale, nuanta)
+        p.setClipping(False)
+
+        if self.text:
+            mic = r.height() < 110
+            font = font_ui(12 if mic else 13, QtGui.QFont.Weight.Bold)
+            fm = QtGui.QFontMetricsF(font)
+            icon, spatiu = 16, 8
+            pad_x, inaltime = (12, 28) if mic else (16, 34)
+            latime = pad_x * 2 + icon + spatiu + fm.horizontalAdvance(self.text)
+            pastila = QtCore.QRectF(r.center().x() - latime / 2, r.center().y() - inaltime / 2, latime, inaltime)
+            for i in range(4, 0, -1):   # umbră mică și moale, neutră
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QtGui.QColor(20, 40, 30, int(6 * (1 - i / 5))))
+                p.drawRoundedRect(pastila.adjusted(-i, -i + 2, i, i + 2), inaltime / 2 + i, inaltime / 2 + i)
+            p.setBrush(QtGui.QColor(255, 255, 255, 242))
+            p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255), 1))
+            p.drawRoundedRect(pastila, inaltime / 2, inaltime / 2)
+            self._avertizare.paint(p, QtCore.QRect(int(pastila.left() + pad_x), int(pastila.center().y() - icon / 2),
+                                                   icon, icon))
+            p.setFont(font)
+            p.setPen(QtGui.QColor(TEXT))
+            p.drawText(pastila.adjusted(pad_x + icon + spatiu, 0, -pad_x + 2, 0),
+                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text)
+        p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 210), 1.2))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(cale)
+
+
+def icoana_avertizare(marime: int = 16) -> QtGui.QIcon:
+    """Semnul ⚠ desenat (galben, cu semnul exclamării închis), la fel pe orice sistem."""
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17'
+           'a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" fill="#ffcc00" stroke="#d99a00" stroke-width="1.4" '
+           'stroke-linejoin="round"/><path d="M12 9v4" stroke="#3d2c00" stroke-width="2.2" stroke-linecap="round"/>'
+           '<circle cx="12" cy="17" r="1.2" fill="#3d2c00"/></svg>')
+    renderer = QtSvg.QSvgRenderer(svg.encode())
+    pixmap = QtGui.QPixmap(marime * 3, marime * 3)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QtGui.QPainter(pixmap)
+    renderer.render(painter)
+    painter.end()
+    pixmap.setDevicePixelRatio(3)
+    return QtGui.QIcon(pixmap)
 
 
 # ------------------------------------------------------------------ controale
@@ -681,29 +1347,6 @@ class Cip(W.QWidget):
         p.setFont(self._font())
         p.setPen(QtGui.QColor(TEXT))
         p.drawText(r.adjusted(36, 0, -12, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text)
-
-
-class StareModul(W.QWidget):
-    """Rând din bara laterală: punct colorat, numele modulului și starea lui."""
-
-    def __init__(self, nume: str):
-        super().__init__()
-        row = W.QHBoxLayout(self)
-        row.setContentsMargins(10, 3, 6, 3)
-        row.setSpacing(8)
-        self.punct = W.QLabel()
-        self.punct.setFixedSize(8, 8)
-        row.addWidget(self.punct)
-        row.addWidget(text_label(nume, "mic"))
-        row.addStretch()
-        self.stare = text_label("", "stareModul")
-        row.addWidget(self.stare)
-
-    def seteaza(self, text: str, culoare: str):
-        self.punct.setStyleSheet(f"background: {culoare}; border-radius: 4px;")
-        self.stare.setText(text)
-        self.stare.setStyleSheet(f"color: {culoare_lizibila(culoare, '#f4f6f5').name()};")
-        self.setToolTip(text)
 
 
 class Stepper(W.QWidget):
@@ -815,11 +1458,12 @@ class Kpi(Sticla):
         bula.setStyleSheet(f"background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {culori[0]}, "
                            f"stop:1 {culori[1]}); border-radius: 20px; border: 1px solid rgba(255,255,255,0.6);")
         bula.setPixmap(icoana(simbol, "#ffffff", 20, 2.0).pixmap(QtCore.QSize(20, 20), 2.0))
-        bula.setGraphicsEffect(UmbraRapida(bula, 20, culori[1], blur=10, dy=4, alfa=120))
+        bula.setGraphicsEffect(UmbraRapida(bula, 20, culori[1], blur=5, dy=2, alfa=80))
         row.addWidget(bula, 0, Qt.AlignmentFlag.AlignVCenter)
         col = W.QVBoxLayout()
         col.setSpacing(0)
-        col.addWidget(text_label(eticheta, "etichetaKpi"))
+        self.eticheta = text_label(eticheta, "etichetaKpi")
+        col.addWidget(self.eticheta)
         self.valoare = text_label("—", "valoareKpi")
         col.addWidget(self.valoare)
         self.nota = text_label("", "notaIndicator")
@@ -1064,15 +1708,18 @@ class ElementZona(W.QWidget):
         self._activ = 0.0
         self._apasat = 0.0
         self._anim_hover = _animatie(self, 180, lambda v: self._seteaza("_hover", v))
-        self._anim_activ = _animatie(self, 320, lambda v: self._seteaza("_activ", v))
+        self._anim_activ = _animatie(self, 200, lambda v: self._seteaza("_activ", v))
         self._anim_apasat = _animatie(self, 420, lambda v: self._seteaza("_apasat", v),
                                       QtCore.QEasingCurve.Type.OutBack)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)   # clicul nu lasă un contur de focus în urmă
+        self._focus_tastatura = False
         self.setAccessibleName(f"Zona {id_zona}, {detalii}, {durata}")
-        self.setToolTip("Clic pentru a evidenția zona pe hartă")
+        self.setToolTip(f"Zona {id_zona}\nArată pe hartă doar traseul acestei zone, cu detaliile în cardul Rută. "
+                        "Apasă din nou ca să vezi toate zonele.")
         row = W.QHBoxLayout(self)
-        row.setContentsMargins(36, 7, 14, 7)  # în stânga stă punctul colorat, desenat în paintEvent
+        # în stânga stă punctul colorat, în dreapta săgeata „›”; amândouă desenate în paintEvent
+        row.setContentsMargins(36, 7, 34, 7)
         row.setSpacing(12)
         col = W.QVBoxLayout()
         col.setSpacing(0)
@@ -1111,10 +1758,12 @@ class ElementZona(W.QWidget):
             super().keyPressEvent(event)
 
     def focusInEvent(self, event):
+        self._focus_tastatura = event.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason)
         self.update()
         super().focusInEvent(event)
 
     def focusOutEvent(self, event):
+        self._focus_tastatura = False
         self.update()
         super().focusOutEvent(event)
 
@@ -1143,7 +1792,7 @@ class ElementZona(W.QWidget):
         p.setBrush(fundal)
         p.setPen(QtGui.QPen(margine, 1.2))
         p.drawRoundedRect(r, 14, 14)
-        if self.hasFocus():
+        if self.hasFocus() and self._focus_tastatura:
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QtGui.QPen(QtGui.QColor(ACCENT), 2))
             p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 13, 13)
@@ -1151,6 +1800,16 @@ class ElementZona(W.QWidget):
         p.setBrush(self.culoare)
         raza = 6.5 + 1.5 * self._activ
         p.drawEllipse(QtCore.QPointF(r.left() + 19, r.center().y()), raza, raza)
+        # Săgeata „›” spune, fără text, că rândul se poate apăsa: e discretă în repaus,
+        # se întărește și alunecă puțin spre dreapta la hover, iar pe zona activă ia culoarea zonei.
+        intensitate = max(self._hover, self._activ)
+        sageata = QtGui.QColor(culoare_lizibila(self.culoare, "#ffffff", 3.0)) if self._activ > 0.5 else QtGui.QColor(ICON)
+        sageata.setAlphaF(0.35 + 0.6 * intensitate)
+        x = r.right() - 18 + 3 * self._hover
+        y = r.center().y()
+        p.setPen(QtGui.QPen(sageata, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(x - 3, y - 5), QtCore.QPointF(x + 2, y), QtCore.QPointF(x - 3, y + 5)]))
 
 
 class IndicatorSelectie(W.QWidget):
@@ -1195,6 +1854,51 @@ class IndicatorSelectie(W.QWidget):
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 210), 1))
         p.drawRoundedRect(r, 12, 12)
+
+
+class ButonNav(W.QToolButton):
+    """Buton din bara de navigare îngustă: iconița deasupra, numele scurt dedesubt.
+
+    Poate purta o bulină cu un număr în colțul din dreapta sus (ex. câte module rulează pe date demo).
+    """
+
+    def __init__(self, scurt: str, titlu: str, simbol: str):
+        super().__init__()
+        self.setObjectName("nav")
+        self.setText(scurt)
+        self.setToolTip(titlu)
+        self.setAccessibleName(titlu)
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        self.setFixedSize(68, 60)
+        icon = icoana(simbol, ICON)
+        icon.addPixmap(icoana(simbol, ACCENT).pixmap(QtCore.QSize(22, 22), 2.0),
+                       QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.On)
+        self.setIcon(icon)
+        self.setIconSize(QtCore.QSize(22, 22))
+        self._bulina = 0
+
+    def seteaza_bulina(self, numar: int):
+        self._bulina = numar
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self._bulina:
+            return
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        r = QtCore.QRectF(self.width() - 26, 4, 18, 18)
+        p.setPen(QtGui.QPen(QtGui.QColor("white"), 2))
+        p.setBrush(QtGui.QColor(AVERTISMENT))
+        p.drawEllipse(r)
+        f = p.font()
+        f.setPixelSize(11)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QtGui.QColor("white"))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, str(self._bulina))
 
 
 class _StratTranzitie(W.QWidget):

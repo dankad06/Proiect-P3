@@ -16,21 +16,17 @@ QToolTip {
 QFrame#separator { background: rgba(0, 0, 0, 0.08); border: 0; }
 
 /* ---------- bara de sus */
-QLabel#produs { font-size: 17px; font-weight: 700; color: #1d1d1f; }
-QLabel#produsSecundar { font-size: 17px; font-weight: 400; color: #5e5e63; }
 
 /* ---------- navigare laterală */
-QPushButton#nav {
-    background: transparent; color: #1d1d1f; border: 0; border-radius: 12px;
-    min-height: 40px; padding: 0 12px; text-align: left; font-size: 14px; font-weight: 600;
+QToolButton#nav {
+    background: transparent; color: #3a3a3c; border: 0; border-radius: 12px;
+    padding: 6px 0 4px 0; font-size: 11px; font-weight: 600;
 }
-QPushButton#nav:hover { background: rgba(255, 255, 255, 0.55); }
-QPushButton#nav:checked { background: transparent; color: #17602b; }
-QPushButton#nav:checked:hover { background: transparent; }
-QPushButton#nav:focus { outline: none; }
-QLabel#sectiuneNav { color: #5e5e63; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; padding: 0 0 2px 12px; }
+QToolButton#nav:hover { background: rgba(255, 255, 255, 0.55); }
+QToolButton#nav:checked { background: transparent; color: #17602b; font-weight: 700; }
+QToolButton#nav:checked:hover { background: transparent; }
+QToolButton#nav:focus { outline: none; }
 QLabel#eticheta { color: #5e5e63; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; }
-QLabel#stareModul { font-size: 12px; font-weight: 600; }
 
 /* ---------- butoane */
 QPushButton {
@@ -76,11 +72,14 @@ QComboBox:focus, QLineEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus { border:
 QComboBox:disabled { color: #8e8e93; }
 QComboBox::drop-down { border: 0; width: 28px; }
 QComboBox::down-arrow { image: url("ICON_CHEVRON"); width: 14px; height: 14px; }
-QComboBox QAbstractItemView {
-    background: #ffffff; border: 1px solid rgba(0, 0, 0, 0.10); outline: 0; padding: 4px;
-    selection-background-color: rgba(36, 138, 61, 0.14); selection-color: #1b6b30;
+/* SelectorSticla: lista și săgeata sunt desenate în cod (componente.py) */
+SelectorSticla::down-arrow { image: none; }
+QComboBox#selectorDepozit {
+    min-width: 230px; border-radius: 17px; min-height: 34px; padding-left: 14px;
+    background: rgba(255, 255, 255, 0.62); border: 1px solid rgba(255, 255, 255, 0.95);
 }
-QComboBox#selectorDepozit { min-width: 230px; border-radius: 17px; min-height: 34px; padding-left: 12px; }
+QComboBox#selectorDepozit:hover { background: rgba(255, 255, 255, 0.9); }
+QComboBox#selectorDepozit:focus, QComboBox#selectorDepozit[deschis="true"] { border: 1px solid rgba(31, 122, 54, 0.45); background: #ffffff; }
 QLineEdit { font-weight: 400; }
 QLineEdit#cautare { border-radius: 17px; min-height: 34px; min-width: 240px; }
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button, QSpinBox::up-button, QSpinBox::down-button { width: 0; border: 0; }

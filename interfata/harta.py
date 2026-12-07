@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import tempfile
 import threading
 from html import escape
@@ -493,8 +494,8 @@ _CSS_HARTA = """
 /* pagina e transparentă, iar harta are colțurile rotunjite ale cardului în care stă */
 html, body { background: transparent !important; }
 .folium-map { border-radius: 17px; overflow: hidden; background: #f3f2ee; }
-/* tile-urile OSM standard, aduse la o paletă luminoasă și discretă, ca rutele colorate să iasă în față */
-.leaflet-tile-pane { filter: grayscale(0.8) brightness(1.08) contrast(0.86); }
+/* tile-urile OSM standard, puțin mai luminoase și mai calme, dar cu culorile păstrate (parcuri, apă, clădiri) */
+.leaflet-tile-pane { filter: saturate(0.9) brightness(1.04) contrast(0.94); }
 .leaflet-container { font-family: "Segoe UI Variable", "Segoe UI", -apple-system, sans-serif; }
 .leaflet-tooltip, .eticheta-sticla, .leaflet-bar, .leaflet-control-scale-line {
   background: rgba(255,255,255,0.72) !important;
@@ -502,12 +503,21 @@ html, body { background: transparent !important; }
   border: 1px solid rgba(255,255,255,0.9) !important; color: #1d1d1f;
   box-shadow: 0 6px 20px rgba(20,40,30,0.16), inset 0 1px 0 rgba(255,255,255,0.95);
 }
-.leaflet-tooltip { border-radius: 12px; padding: 6px 10px; font-size: 12px; font-weight: 600; }
+.leaflet-tooltip { border-radius: 12px; padding: 8px 12px; font-size: 12px; font-weight: 400; color: #5e5e63;
+  line-height: 1.45; }
+.leaflet-tooltip b { color: #1d1d1f; font-size: 13px; font-weight: 700; }
 .leaflet-tooltip:before { display: none; }
 .leaflet-bar { border-radius: 14px !important; overflow: hidden; }
 .leaflet-bar a { background: transparent !important; color: #1d1d1f !important; border-bottom-color: rgba(0,0,0,0.08) !important; }
-.leaflet-control-scale-line { border-radius: 8px; padding: 1px 8px; font-weight: 600; }
-.leaflet-control-attribution { background: rgba(255,255,255,0.7) !important; border-radius: 8px 0 0 0; }
+.leaflet-control-scale { margin: 0 0 12px 12px !important; }
+.leaflet-control-scale-line { border-radius: 0 0 7px 7px; padding: 2px 8px 1px; font-size: 11px; font-weight: 600;
+  line-height: 14px; color: #1d1d1f; border: 2px solid rgba(29,29,31,0.55) !important; border-top: 0 !important;
+  box-shadow: 0 4px 12px rgba(20,40,30,0.12); }
+/* licența OSM cere mențiunea sursei: o păstrăm, dar mică și discretă */
+.leaflet-control-attribution { background: rgba(255,255,255,0.55) !important; border-radius: 8px 0 0 0;
+  font-size: 9px !important; line-height: 14px; padding: 0 6px !important; color: #6e6e73 !important; }
+.leaflet-control-attribution a { color: #6e6e73 !important; text-decoration: none; }
+.leaflet-control-attribution svg { display: none !important; }
 .eticheta-sticla { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
   border-radius: 13px; padding: 4px 10px; font-size: 12px; font-weight: 600; transform: translate(-50%, -50%); }
 .eticheta-sticla i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
@@ -535,6 +545,14 @@ _CASA_SVG = ('<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke
              'stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v11H3z M9 21v-7h6v7"/></svg>')
 
 
+def _km(metri: float) -> str:
+    return f"{metri / 1000:.1f} km".replace(".", ",")
+
+
+def _min(secunde: float) -> str:
+    return f"{round(secunde / 60)} min"
+
+
 class HartaInteractiva(W.QWidget):
     ESTE_INTERACTIVA = True
 
@@ -552,9 +570,31 @@ class HartaInteractiva(W.QWidget):
         layout.addWidget(self.view)
         self._fisier = Path(tempfile.gettempdir()) / "ecoroute_harta.html"
 
+        self._cheie = None
+
+    @staticmethod
+    def _cheie_plan(depozite, plan):
+        """Ce se vede pe hartă, în afară de zona evidențiată. Aceeași cheie = nu reîncărcăm pagina."""
+        if plan is None:
+            return ("fara plan", tuple(d.id for d in depozite))
+        return (id(plan), plan.depozit.id, tuple((z.id, tuple(z.id_comenzi)) for z in plan.zone),
+                tuple((k, id(r)) for k, r in plan.rute.items()), tuple((c.id, c.stare) for c in plan.comenzi))
+
     def afiseaza(self, depozite: list[Depozit], plan: Planificare | None, zona_activa: str | None = None):
+        cheie = self._cheie_plan(depozite, plan)
+        if cheie == self._cheie:
+            # același plan, altă zonă evidențiată: schimbăm doar stilul în pagina deja încărcată
+            # (fără să reîncărcăm Leaflet și tile-urile, deci fără sacadare)
+            self.view.page().runJavaScript(f"evidentiaza({json.dumps(_clasa_zona(zona_activa))});")
+            return
+        self._cheie = cheie
         self._fisier.write_text(genereaza_html(depozite, plan, zona_activa), encoding="utf-8")
         self.view.setUrl(QtCore.QUrl.fromLocalFile(str(self._fisier)))
+
+
+def _clasa_zona(id_zona) -> str | None:
+    """Clasa CSS a elementelor unei zone (id-ul curățat de caractere care nu merg în CSS)."""
+    return None if id_zona is None else "z-" + re.sub(r"[^A-Za-z0-9_-]", "_", str(id_zona))
 
 
 def genereaza_html(depozite: list[Depozit], plan: Planificare | None, zona_activa: str | None = None) -> str:
@@ -562,14 +602,30 @@ def genereaza_html(depozite: list[Depozit], plan: Planificare | None, zona_activ
     import folium
 
     harta = folium.Map(location=config.CENTRU_HARTA, zoom_start=config.ZOOM_HARTA,
-                       tiles="OpenStreetMap", control_scale=True)
+                       tiles="OpenStreetMap", control_scale=False)
+    # scara: doar în metri (fără picioare), mică, în colțul din stânga jos
+    harta.get_root().script.add_child(folium.Element(
+        f"window.addEventListener('load', () => L.control.scale({{metric: true, imperial: false, maxWidth: 110, "
+        f"position: 'bottomleft'}}).addTo({harta.get_name()}));"))
+    # fără „Leaflet |” în fața mențiunii OSM
+    # (scriptul rulează înaintea creării hărții, deci așteptăm încărcarea paginii)
+    harta.get_root().script.add_child(folium.Element(
+        f"window.addEventListener('load', () => {harta.get_name()}.attributionControl.setPrefix(false));"))
     harta.get_root().header.add_child(folium.Element(_CSS_HARTA))
     if zona_activa is None:
         harta.get_root().header.add_child(folium.Element(_CSS_ANIMATII))
     limite = []
 
-    def opacitate(id_zona, normal):
-        return normal if not zona_activa or id_zona == zona_activa else normal * 0.25
+    def opacitate(id_zona, normal):   # evidențierea unei zone se face din CSS (evidentiaza), nu aici
+        return normal
+
+    # Evidențierea unei zone: celelalte elemente (marcate „zz”) se estompează, etichetele lor dispar.
+    harta.get_root().header.add_child(folium.Element('<style id="evidentiere"></style>'))
+    harta.get_root().script.add_child(folium.Element(
+        "function evidentiaza(z) { const s = document.getElementById('evidentiere'); "
+        "s.textContent = z ? `.zz:not(.${z}){opacity:.25 !important;transition:opacity .25s}"
+        " .eticheta-sticla.zz:not(.${z}){display:none}` : ''; }"
+        f"window.addEventListener('load', () => evidentiaza({json.dumps(_clasa_zona(zona_activa))}));"))
 
     if plan:
         comenzi = {c.id: c for c in plan.comenzi}
@@ -581,38 +637,47 @@ def genereaza_html(depozite: list[Depozit], plan: Planificare | None, zona_activ
             hull = infasuratoare([(comenzi[c].lat, comenzi[c].lon) for c in zona.id_comenzi if c in comenzi])
             if len(hull) >= 3:
                 folium.Polygon(hull, color=culoare, weight=0, fill=True, fill_opacity=opacitate(zona.id, 0.14),
-                               tooltip=f"Zona {zona.id} · {len(zona.id_comenzi)} comenzi").add_to(harta)
+                               class_name=f"zz {_clasa_zona(zona.id)}",
+                               tooltip=f"<b>Zona {escape(zona.id)}</b><br>{len(zona.id_comenzi)} comenzi · un curier").add_to(harta)
             ruta = plan.rute.get(zona.id)
             if ruta:
-                folium.PolyLine(ruta.puncte, color="white", weight=8, opacity=opacitate(zona.id, 0.95)).add_to(harta)
+                folium.PolyLine(ruta.puncte, color="white", weight=8, opacity=opacitate(zona.id, 0.95),
+                                class_name=f"zz {_clasa_zona(zona.id)}").add_to(harta)
                 folium.PolyLine(ruta.puncte, color=culoare, weight=4.5, opacity=opacitate(zona.id, 1.0),
-                                tooltip=f"Ruta zonei {zona.id}").add_to(harta)
-            if hull and (not zona_activa or zona.id == zona_activa):
+                                class_name=f"zz {_clasa_zona(zona.id)}",
+                                tooltip=f"<b>Ruta zonei {escape(zona.id)}</b><br>{_km(ruta.distanta_m)} · "
+                                        f"{_min(ruta.durata_s)} · urcare +{ruta.urcare_m:.0f} m").add_to(harta)
+            if hull:
                 top = max(hull, key=lambda h: h[0])
                 folium.Marker(top, z_index_offset=2000, icon=folium.DivIcon(
-                    html=f'<div class="eticheta-sticla" style="margin-top:-32px"><i style="background:{culoare}"></i>'
+                    html=f'<div class="eticheta-sticla zz {_clasa_zona(zona.id)}" style="margin-top:-32px"><i style="background:{culoare}"></i>'
                          f'Zona {escape(zona.id)} · {len(zona.id_comenzi)}</div>',
                     icon_size=(0, 0))).add_to(harta)
         for c in plan.comenzi:
             zona = plan.zona_comenzii(c.id)
             idx = next((i for i, z in enumerate(plan.zone) if z.id == zona), None)
             culoare = culoare_zona(idx) if idx is not None else GRI
-            tooltip = f"#{c.id} · {c.destinatie}" + (f" · Zona {zona}" if zona else "")
+            detaliu = (f"Zona {escape(str(zona))} · oprirea {ordine[c.id]}" if c.id in ordine
+                       else f"Zona {escape(str(zona))} · fără rută" if zona else "Negrupată încă")
+            tooltip = f"<b>#{escape(str(c.id))}</b> · {escape(str(c.destinatie))}<br>{detaliu}"
             stil = f"opacity:{opacitate(zona, 1.0)}"
             if c.id in ordine:
                 ruta = plan.rute.get(zona)
                 intarziere = 0.25 + 1.6 * ordine[c.id] / (len(ruta.ordine_comenzi) + 1) if ruta else 0.3
                 folium.Marker((c.lat, c.lon), tooltip=tooltip, icon=folium.DivIcon(
-                    html=f'<div class="oprire" style="background:{culoare};{stil};animation-delay:{intarziere:.2f}s">'
+                    html=f'<div class="oprire zz {_clasa_zona(zona)}" '
+                         f'style="background:{culoare};{stil};animation-delay:{intarziere:.2f}s">'
                          f'{ordine[c.id]}</div>',
                     icon_size=(24, 24), icon_anchor=(12, 12))).add_to(harta)
             else:
                 folium.CircleMarker((c.lat, c.lon), radius=6, color="white", weight=2, fill=True,
-                                    fill_color=culoare, fill_opacity=opacitate(zona, 1.0), tooltip=tooltip).add_to(harta)
+                                    fill_color=culoare, fill_opacity=opacitate(zona, 1.0), tooltip=tooltip,
+                                    class_name=f"zz {_clasa_zona(zona)}" if zona else "").add_to(harta)
             limite.append((c.lat, c.lon))
         depozite = [plan.depozit]
     for d in depozite:
-        folium.Marker((d.lat, d.lon), tooltip=d.nume, z_index_offset=1000, icon=folium.DivIcon(
+        folium.Marker((d.lat, d.lon), tooltip=f"<b>{escape(d.nume)}</b><br>Depozit · de aici pleacă curierii",
+                      z_index_offset=1000, icon=folium.DivIcon(
             html=f'<div class="depozit">{_CASA_SVG}</div>', icon_size=(36, 36), icon_anchor=(18, 18))).add_to(harta)
         limite.append((d.lat, d.lon))
     if limite:
