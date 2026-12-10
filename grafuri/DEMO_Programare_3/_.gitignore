@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.vscode/
+.idea/
+# date mari - NU se pun pe GitHub
+*.tif
+*.gpkg
+*.osm.pbf
+*.shp
+data/
