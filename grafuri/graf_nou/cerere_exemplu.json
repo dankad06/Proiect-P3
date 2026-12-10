@@ -1,0 +1,9 @@
+{
+  "depozit": {"nume": "Depozit Central", "lat": 45.7537, "lon": 21.2257},
+  "adrese": [
+    {"nume": "Client 1 - Iulius Town",   "lat": 45.7664, "lon": 21.2273},
+    {"nume": "Client 2 - Gara de Nord",  "lat": 45.7506, "lon": 21.2086},
+    {"nume": "Client 3 - Piața Unirii",  "lat": 45.7581, "lon": 21.2290},
+    {"nume": "Client 4 - Iosefin",       "lat": 45.7449, "lon": 21.2105}
+  ]
+}
