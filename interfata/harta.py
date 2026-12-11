@@ -488,18 +488,22 @@ class HartaDesenata(W.QWidget):
 
 # --------------------------------------------------------------- hartă interactivă
 
-# Leaflet rulează în Chromium, deci aici putem folosi blur de fundal adevărat pentru „liquid glass”.
+# Fără `filter` și `backdrop-filter`: Chromium le recalcula la fiecare cadru cât timp harta se mișca
+# (tile-urile filtrate și blur-ul de sub fiecare etichetă), iar harta devenea sacadată. Etichetele au în
+# schimb o sticlă aproape opacă, care arată la fel pe o hartă deschisă la culoare.
 _CSS_HARTA = """
 <style>
 /* pagina e transparentă, iar harta are colțurile rotunjite ale cardului în care stă */
 html, body { background: transparent !important; }
 .folium-map { border-radius: 17px; overflow: hidden; background: #f3f2ee; }
-/* tile-urile OSM standard, puțin mai luminoase și mai calme, dar cu culorile păstrate (parcuri, apă, clădiri) */
-.leaflet-tile-pane { filter: saturate(0.9) brightness(1.04) contrast(0.94); }
+/* tile-urile OSM standard, puțin mai calme: transparență ușoară peste fundalul deschis (mai ieftin decât filter) */
+.leaflet-tile-pane { opacity: 0.9; }
+/* după un clic, Chromium desena un dreptunghi de focus (portocaliu) în jurul zonei, rutei sau opririi apăsate;
+   butoanele de zoom (în afara .leaflet-pane) își păstrează focusul pentru tastatură */
+.leaflet-pane *:focus, .leaflet-pane *:focus-visible { outline: none !important; }
 .leaflet-container { font-family: "Segoe UI Variable", "Segoe UI", -apple-system, sans-serif; }
 .leaflet-tooltip, .eticheta-sticla, .leaflet-bar, .leaflet-control-scale-line {
-  background: rgba(255,255,255,0.72) !important;
-  -webkit-backdrop-filter: blur(16px) saturate(170%); backdrop-filter: blur(16px) saturate(170%);
+  background: rgba(255,255,255,0.9) !important;
   border: 1px solid rgba(255,255,255,0.9) !important; color: #1d1d1f;
   box-shadow: 0 6px 20px rgba(20,40,30,0.16), inset 0 1px 0 rgba(255,255,255,0.95);
 }

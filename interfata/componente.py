@@ -193,7 +193,16 @@ def separator(vertical: bool = False) -> W.QFrame:
 
 
 class ButonAnimat(W.QPushButton):
-    """Buton cu „val” de lumină care pornește din punctul apăsat și cu indicator de încărcare."""
+    """Buton cu relief: în repaus e ușor ridicat, la apăsare „intră” într-un lăcaș.
+
+    Pe lângă relief are un „val” de lumină care pornește din punctul apăsat și un indicator de încărcare.
+    Apăsarea e o valoare animată 0 → 1: marginea de lumină de sus dispare, fața se întunecă, apare
+    umbra interioară a lăcașului, iar textul coboară 1 px (din QSS). La eliberare butonul revine
+    puțin mai încet, ca un buton fizic. Umbra exterioară (dacă are `UmbraRapida`) se strânge sub el.
+    """
+
+    DURATA_APASARE = 90       # ms, coborârea
+    DURATA_REVENIRE = 260     # ms, revenirea
 
     def __init__(self, text: str = "", raza: float | None = None):
         super().__init__(text)
@@ -201,6 +210,13 @@ class ButonAnimat(W.QPushButton):
         self._centru = QtCore.QPointF()
         self._val = 1.0             # 0 → 1 cât se extinde valul; 1 = nimic de desenat
         self._anim = _animatie(self, 560, self._la_val)
+        self._apasare = 0.0         # 0 = ridicat, 1 = apăsat de tot
+        self._anim_apasare = _animatie(self, self.DURATA_APASARE, self._la_apasare)
+        self._anim_apasare.finished.connect(self._dupa_apasare)
+        self._revine_dupa = False   # clic foarte scurt: revine abia după ce a coborât de tot
+        self._umbra_baza: tuple[float, int] | None = None
+        self.pressed.connect(self._apasa)
+        self.released.connect(self._elibereaza)
         self._incarca = False
         self._unghi = 0
         self._timer_rotire = QtCore.QTimer(self, interval=16, timeout=self._roteste)
@@ -209,6 +225,67 @@ class ButonAnimat(W.QPushButton):
     def _la_val(self, valoare):
         self._val = valoare
         self.update()
+
+    # ------------------------------------------------------------ apăsare
+    def _apasa(self):
+        self._revine_dupa = False
+        self._anim_apasare.setDuration(self.DURATA_APASARE)
+        self._anim_apasare.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        _porneste(self._anim_apasare, self._apasare, 1.0)
+
+    def _elibereaza(self):
+        if (self._anim_apasare.state() == QtCore.QAbstractAnimation.State.Running
+                and self._anim_apasare.endValue() == 1.0):
+            self._revine_dupa = True      # lasă apăsarea să se vadă până la capăt
+            return
+        self._revino()
+
+    def _revino(self):
+        self._revine_dupa = False
+        self._anim_apasare.setDuration(self.DURATA_REVENIRE)
+        self._anim_apasare.setEasingCurve(QtCore.QEasingCurve.Type.OutBack)   # mică săritură la urcare
+        _porneste(self._anim_apasare, self._apasare, 0.0)
+
+    def _dupa_apasare(self):
+        if self._revine_dupa and not self.isDown():
+            self._revino()
+
+    def _la_apasare(self, valoare):
+        self._apasare = float(valoare)
+        umbra = self.graphicsEffect()
+        if isinstance(umbra, UmbraRapida):
+            if self._umbra_baza is None:
+                self._umbra_baza = (umbra.dy, umbra.alfa)
+            dy, alfa = self._umbra_baza
+            a = min(1.0, max(0.0, self._apasare))
+            umbra.seteaza(umbra.blur, dy * (1 - 0.75 * a), int(alfa * (1 - 0.55 * a)))
+        self.update()
+
+    def _deseneaza_relief(self, p: QtGui.QPainter, forma: QtGui.QPainterPath, r: QtCore.QRectF, principal: bool):
+        a = min(1.0, max(0.0, self._apasare))
+        sus, jos = r.topLeft(), r.bottomLeft()
+        # În repaus: lumină pe marginea de sus și o umbră fină jos, ca butonul să pară ridicat.
+        ridicat = 1.0 - a
+        if ridicat > 0.01:
+            g = QtGui.QLinearGradient(sus, jos)
+            g.setColorAt(0.0, QtGui.QColor(255, 255, 255, int((60 if principal else 120) * ridicat)))
+            g.setColorAt(0.45, QtGui.QColor(255, 255, 255, 0))
+            g.setColorAt(0.82, QtGui.QColor(0, 0, 0, 0))
+            g.setColorAt(1.0, QtGui.QColor(0, 0, 0, int((45 if principal else 34) * ridicat)))
+            p.fillPath(forma, g)
+        if a <= 0.01:
+            return
+        # Apăsat: fața se întunecă, sus apare umbra lăcașului, jos o reflexie, iar marginea se adâncește.
+        p.fillPath(forma, QtGui.QColor(0, 0, 0, int((45 if principal else 18) * a)))
+        g = QtGui.QLinearGradient(sus, jos)
+        g.setColorAt(0.0, QtGui.QColor(0, 0, 0, int((95 if principal else 80) * a)))
+        g.setColorAt(0.38, QtGui.QColor(0, 0, 0, 0))
+        g.setColorAt(0.80, QtGui.QColor(255, 255, 255, 0))
+        g.setColorAt(1.0, QtGui.QColor(255, 255, 255, int((35 if principal else 110) * a)))
+        p.fillPath(forma, g)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QtGui.QPen(QtGui.QColor(0, 0, 0, int((110 if principal else 85) * a)), 2.2))
+        p.drawPath(forma)
 
     def mousePressEvent(self, event):
         self._centru = event.position()
@@ -244,8 +321,8 @@ class ButonAnimat(W.QPushButton):
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        if self._val >= 1 and not self._incarca:
-            return
+        if not self.isEnabled() and self._apasare <= 0.01 and not self._incarca:
+            return      # butonul inactiv rămâne plat
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         r = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
@@ -254,6 +331,7 @@ class ButonAnimat(W.QPushButton):
         forma.addRoundedRect(r, raza, raza)
         p.setClipPath(forma)
         principal = self.objectName() == "principal"
+        self._deseneaza_relief(p, forma, r, principal)
         if self._val < 1:
             c = QtGui.QColor(255, 255, 255) if principal else QtGui.QColor(ACCENT_VIU)
             c.setAlphaF((0.38 if principal else 0.26) * (1 - self._val))
@@ -281,6 +359,9 @@ def buton(text: str, simbol: str | None = None, rol: str = "", culoare: str = IC
         b.setIcon(icoana(simbol, culoare, 18))
         b.setIconSize(QtCore.QSize(17, 17))
     b.setCursor(Qt.CursorShape.PointingHandCursor)
+    # Focus doar din tastatură (Tab): un clic nu mai lasă conturul verde pe buton,
+    # dar cine navighează cu Tab vede în continuare unde se află.
+    b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
     return b
 
 
@@ -695,58 +776,119 @@ class BalonInfo(W.QWidget):
 
 
 class Fundal(W.QWidget):
-    """Fundalul ferestrei: pete de culoare vii, foarte difuze, desenate o dată pe dimensiune."""
+    """Fundalul ferestrei: un gradient verde „lichid”, cu granulație fină, desenat o singură dată.
 
-    PETE = (  # (x, y, rază relativă, culoare)
-        (0.00, 0.00, 0.60, "#9fe8b8"),   # mentă
-        (0.58, -0.12, 0.55, "#aed6ff"),  # cer
-        (1.04, 0.48, 0.55, "#d4c4ff"),   # lavandă
-        (0.28, 1.06, 0.60, "#ffd3ad"),   # piersică
-        (0.80, 1.04, 0.45, "#a9eedd"),   # acvamarin
+    Petele de culoare sunt foarte difuze: se desenează la 1/`SCALA` din rezoluție și se măresc cu
+    filtrare biliniară, deci arată ca un blur mare. Peste ele vine o granulație fină, care ascunde și
+    benzile de culoare ale gradientului. `MOMENT` alege poziția petelor (traiectoriile din `PETE`).
+
+    Fundalul e static: o versiune animată redesena toată fereastra (și compunerea cu harta Chromium)
+    de 10 ori pe secundă și făcea aplicația greoaie. Imaginea se calculează o dată pentru fiecare
+    mărime a ferestrei; cât timp fereastra e redimensionată, imaginea veche e doar întinsă, iar cea
+    exactă se calculează la 150 ms după ultima schimbare.
+
+    Culorile rămân deschise, ca textul închis pus direct pe fundal (titlurile paginilor, descrierile)
+    să păstreze contrastul WCAG AA (cel mai închis punct: 4,6:1 pentru textul gri).
+    """
+
+    MOMENT = 12.0        # secunde pe traiectoriile petelor: aranjamentul ales pentru imaginea statică
+    SCALA = 10
+    BAZA = ("#f1f8f3", "#e4f3e9")      # stânga-sus → dreapta-jos
+    # (x, y, amplitudine x, amplitudine y, perioadă în s, fază, rază relativă, culoare, opacitate maximă)
+    PETE = (
+        (0.18, 0.10, 0.22, 0.14, 46, 0.0, 0.62, "#a6e8bc", 0.80),   # lumina verde
+        (0.86, 0.02, 0.12, 0.18, 58, 1.7, 0.55, "#bfeccd", 0.95),   # mentă
+        (1.02, 0.62, 0.10, 0.20, 52, 3.1, 0.58, "#cdeeb0", 0.80),   # verde-lime
+        (0.30, 1.04, 0.24, 0.10, 40, 4.4, 0.62, "#b2ecdc", 0.85),   # acvamarin
+        (0.62, 0.60, 0.26, 0.22, 34, 2.3, 0.34, "#5cc985", 0.16),   # verde mai adânc, pentru profunzime
     )
+    GRANULATIE = 13      # opacitatea zgomotului (0–255)
 
     def __init__(self):
         super().__init__()
-        self._cache: QtGui.QPixmap | None = None
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self._zgomot = self._textura_zgomot()
+        self._imagine: QtGui.QImage | None = None
+        self._dimensiune: tuple | None = None
+        self._amanare = QtCore.QTimer(self, singleShot=True, interval=150, timeout=self._recalculeaza)
 
     def resizeEvent(self, event):
-        self._cache = None
         super().resizeEvent(event)
+        if self._imagine is not None:
+            self._amanare.start()        # cât se trage de margine: doar întindem imaginea veche
 
-    def _deseneaza(self) -> QtGui.QPixmap:
-        dpr = self.devicePixelRatioF()
-        pm = QtGui.QPixmap(int(self.width() * dpr), int(self.height() * dpr))
-        pm.setDevicePixelRatio(dpr)
-        p = QtGui.QPainter(pm)
-        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        w, h = self.width(), self.height()
-        baza = QtGui.QLinearGradient(0, 0, w, h)
-        baza.setColorAt(0, QtGui.QColor("#f2f8f4"))
-        baza.setColorAt(1, QtGui.QColor("#eef0f8"))
-        p.fillRect(self.rect(), baza)
-        for x, y, raza, culoare in self.PETE:
+    def _recalculeaza(self):
+        self._dimensiune = None
+        self.update()
+
+    # ------------------------------------------------------------ desen
+    @classmethod
+    def _textura_zgomot(cls) -> QtGui.QImage:
+        import random
+        latura, a = 160, cls.GRANULATIE
+        date = bytearray()
+        for v in random.Random(40).randbytes(latura * latura):   # gri aleator, premultiplicat
+            g = v * a // 255
+            date += bytes((g, g, g, a))
+        return QtGui.QImage(bytes(date), latura, latura, latura * 4,
+                            QtGui.QImage.Format.Format_ARGB32_Premultiplied).copy()
+
+    @classmethod
+    def _pete(cls, t: float, lw: int, lh: int) -> QtGui.QImage:
+        """Gradientul la rezoluție mică, la momentul `t`."""
+        img = QtGui.QImage(lw, lh, QtGui.QImage.Format.Format_RGB32)
+        p = QtGui.QPainter(img)
+        baza = QtGui.QLinearGradient(0, 0, lw, lh)
+        baza.setColorAt(0, QtGui.QColor(cls.BAZA[0]))
+        baza.setColorAt(1, QtGui.QColor(cls.BAZA[1]))
+        p.fillRect(img.rect(), baza)
+        for x, y, ax, ay, perioada, faza, raza, culoare, opacitate in cls.PETE:
+            u = 2 * math.pi * t / perioada + faza
+            cx = (x + ax * math.sin(u)) * lw
+            cy = (y + ay * math.sin(u * 0.73 + faza * 1.3)) * lh
+            r = raza * max(lw, lh) * (1 + 0.08 * math.sin(u * 1.31))
             c = QtGui.QColor(culoare)
-            g = QtGui.QRadialGradient(QtCore.QPointF(x * w, y * h), raza * max(w, h))
-            for pozitie, alfa in ((0, 235), (0.4, 120), (0.75, 30), (1, 0)):
-                c.setAlpha(alfa)
+            g = QtGui.QRadialGradient(QtCore.QPointF(cx, cy), r)
+            for pozitie, alfa in ((0, 1.0), (0.35, 0.62), (0.7, 0.18), (1, 0.0)):
+                c.setAlphaF(alfa * opacitate)
                 g.setColorAt(pozitie, c)
-            p.fillRect(self.rect(), g)
+            p.fillRect(img.rect(), g)
+        p.end()
+        return img
+
+    def _randeaza(self, t: float, w: int, h: int, dpr: float) -> QtGui.QImage:
+        """Un cadru complet, în pixeli reali: pete mărite, trecerea spre bara de titlu, granulație."""
+        lw, lh = max(16, w // self.SCALA), max(12, h // self.SCALA)
+        W_, H_ = max(1, round(w * dpr)), max(1, round(h * dpr))
+        img = QtGui.QImage(W_, H_, QtGui.QImage.Format.Format_RGB32)   # opac: trecerea dintre cadre e o copiere rapidă
+        p = QtGui.QPainter(img)
+        p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+        p.drawImage(QtCore.QRectF(0, 0, W_, H_), self._pete(t, lw, lh))
         # Sus, culorile se topesc treptat în culoarea barei de titlu Windows (vezi `CULOARE_SUS`),
         # ca între bara de titlu și fereastră să nu fie o linie tăiată de la alb la colorat.
-        sus = QtGui.QLinearGradient(0, 0, 0, 120)
+        inaltime_sus = 120 * dpr
+        sus = QtGui.QLinearGradient(0, 0, 0, inaltime_sus)
         c = QtGui.QColor(CULOARE_SUS)
         for pozitie, alfa in ((0, 255), (0.35, 150), (1, 0)):
             c.setAlpha(alfa)
             sus.setColorAt(pozitie, c)
-        p.fillRect(QtCore.QRect(0, 0, w, 120), sus)
+        p.fillRect(QtCore.QRectF(0, 0, W_, inaltime_sus), sus)
+        p.fillRect(QtCore.QRect(0, 0, W_, H_), QtGui.QBrush(self._zgomot))   # un grăunte = un pixel real
         p.end()
-        return pm
+        img.setDevicePixelRatio(dpr)
+        return img
 
     def paintEvent(self, event):
-        if self._cache is None:
-            self._cache = self._deseneaza()
-        QtGui.QPainter(self).drawPixmap(0, 0, self._cache)
+        dim = (self.width(), self.height(), self.devicePixelRatioF())
+        if self._imagine is None or (dim != self._dimensiune and not self._amanare.isActive()):
+            self._imagine = self._randeaza(self.MOMENT, *dim)
+            self._dimensiune = dim
+        p = QtGui.QPainter(self)
+        if dim == self._dimensiune:
+            p.drawImage(QtCore.QPointF(0, 0), self._imagine)
+        else:
+            p.drawImage(QtCore.QRectF(self.rect()), self._imagine)
+        p.end()
 
 
 def _animatie(parinte: QtCore.QObject, durata: int, la_schimbare, curba=QtCore.QEasingCurve.Type.OutCubic):
@@ -1409,12 +1551,26 @@ class Stepper(W.QWidget):
         else:
             super().keyPressEvent(event)
 
+    # Conturul de focus apare doar când selectorul e atins din tastatură (Tab), nu după un clic.
+    _MOTIVE_TASTATURA = (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason,
+                         Qt.FocusReason.ShortcutFocusReason)
+
+    def focusInEvent(self, event):
+        self._focus_tastatura = event.reason() in self._MOTIVE_TASTATURA
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event):
+        self._focus_tastatura = False
+        super().focusOutEvent(event)
+        self.update()
+
     def paintEvent(self, event):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         r = QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(QtGui.QPen(QtGui.QColor(ACCENT) if self.hasFocus() else QtGui.QColor(18, 40, 28, 30),
-                            1.6 if self.hasFocus() else 1))
+        inel = self.hasFocus() and getattr(self, "_focus_tastatura", False)
+        p.setPen(QtGui.QPen(QtGui.QColor(ACCENT) if inel else QtGui.QColor(18, 40, 28, 30), 1.6 if inel else 1))
         p.setBrush(QtGui.QColor(255, 255, 255, 200))
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
 

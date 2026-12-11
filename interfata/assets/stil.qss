@@ -34,7 +34,7 @@ QPushButton {
     min-height: 36px; padding: 0 16px; font-weight: 600; color: #1d1d1f;
 }
 QPushButton:hover { background: rgba(255, 255, 255, 0.98); border-color: rgba(0, 0, 0, 0.14); }
-QPushButton:pressed { background: rgba(235, 240, 237, 0.98); }
+QPushButton:pressed { background: rgba(235, 240, 237, 0.98); padding-top: 2px; }   /* textul coboară odată cu butonul */
 QPushButton:focus { border: 2px solid rgba(31, 122, 54, 0.75); }
 QPushButton:disabled { color: #8e8e93; background: rgba(255, 255, 255, 0.45); border-color: rgba(0, 0, 0, 0.05); }
 QPushButton#principal {
@@ -42,7 +42,7 @@ QPushButton#principal {
     color: #ffffff; border: 1px solid #186029; padding: 0 20px; font-size: 14px;
 }
 QPushButton#principal:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #278f44, stop:1 #1c7033); }
-QPushButton#principal:pressed { background: #186029; }
+QPushButton#principal:pressed { background: #186029; padding-top: 2px; }
 QPushButton#principal:focus { border: 2px solid #0f3d1b; }
 QPushButton#principal:disabled { background: rgba(31, 122, 54, 0.30); border-color: transparent; color: #f2f7f3; }
 QPushButton#rotund {
@@ -52,6 +52,7 @@ QPushButton#rotund {
 QPushButton#rotund:hover { background: rgba(0, 0, 0, 0.09); }
 QPushButton#rotund:disabled { background: rgba(0, 0, 0, 0.025); }
 QPushButton#mic { min-height: 30px; border-radius: 15px; padding: 0 12px; font-size: 12px; }
+QPushButton#mic:pressed { padding-top: 2px; }
 QPushButton::menu-indicator { image: none; width: 0; }
 
 QMenu {
