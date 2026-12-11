@@ -1,8 +1,9 @@
 """PANOUL DE CONEXIUNI · aici se leagă modulele echipei de interfață.
 
-Fiecare funcție întoarce implementarea folosită de aplicație. Modulele 2 și 3 întorc
-încă placeholder-ele din `placeholder.py`. Modulul 1 e deja pregătit: folosește clasa
-`SursaPostGIS` din `baza_date/interogare.py` când există și baza răspunde, altfel demo.
+Fiecare funcție întoarce implementarea folosită de aplicație. Modulul 3 întoarce încă
+placeholder-ul din `placeholder.py`. Modulele 1 și 2 sunt deja pregătite: folosesc
+`SursaPostGIS` din `baza_date/interogare.py` și `RutareAStar` din `grafuri/rutare.py`
+când acestea merg, altfel aplicația rămâne pe demo.
 Când modulul tău e gata:
 
   1. scrie o clasă (în folderul tău) cu metodele din `contracte.py`;
@@ -38,10 +39,17 @@ def sursa_date() -> SursaDate:
 
 
 def rutare() -> Rutare:
-    """Modulul 2 · grafuri/ — graful stradal NetworkX și A* cu cost mixt."""
-    # from grafuri.rutare import RutareAStar
-    # return RutareAStar()
-    return RutareDemo()
+    """Modulul 2 · grafuri/ — graful stradal NetworkX și A* cu cost mixt.
+
+    Folosește `RutareAStar` din `grafuri/rutare.py` dacă pachetul de rutare se importă complet
+    (și e instalat networkx). Altfel aplicația merge mai departe cu rutarea demo.
+    """
+    try:
+        from grafuri.rutare import RutareAStar
+        return RutareAStar()
+    except Exception as exc:
+        print(f"[Modul 2] Folosesc rutarea demo ({type(exc).__name__}: {exc})", file=sys.stderr)
+        return RutareDemo()
 
 
 def grupare() -> Grupare:

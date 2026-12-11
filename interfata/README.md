@@ -116,6 +116,7 @@ class SursaPostGIS:
 | Căutare „cel mai apropiat depozit” după coordonate | gata, pe placeholder |
 | Export fișă de livrare HTML / PDF | gata |
 | Date reale din PostGIS | pregătit în `servicii.py`, așteaptă clasa `SursaPostGIS` din modulul 1 |
-| A* pe graful stradal, K-Means/DBSCAN | așteaptă modulele 2–3 |
+| A* pe graful stradal | legat prin `grafuri/rutare.py` (`RutareAStar`), așteaptă pachetul de rutare complet |
+| K-Means/DBSCAN | așteaptă modulul 3 |
 
 Operațiile modulelor (interogări, A*, clustering, API) rulează pe un fir separat, ca fereastra să nu înghețe.

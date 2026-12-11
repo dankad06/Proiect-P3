@@ -1164,9 +1164,15 @@ class StareGoala(W.QWidget):
                 self.show()
             self.raise_()
             self.update()
-        elif self.isVisible() and self._anim.endValue() != 0.0:
+        elif self.isVisible() and not self._se_stinge():
             self._ascunde_continut(False)   # conținutul real apare sub stratul care se stinge
             _porneste(self._anim, self._opacitate, 0.0)
+
+    def _se_stinge(self) -> bool:
+        """Stratul e deja pe cale să dispară. Nu ajunge să verificăm ținta animației: după prima
+        stingere ea rămâne 0, iar la a doua grupare stratul nu mai dispărea deloc."""
+        return (self._anim.state() == QtCore.QAbstractAnimation.State.Running
+                and self._anim.endValue() == 0.0)
 
     def _ascunde_continut(self, da: bool):
         """Cardurile sunt sticlă translucidă: imaginea estompată ar lăsa să se vadă textul real de dedesubt.
