@@ -22,9 +22,14 @@ def obtine_adrese_dupa_depozit(depozit_id):
     return rezultate
 
 def obtine_retea_stradala():
+    """Un rând per segment: (id, osm_id, nume_strada, tip_drum, lungime_m, panta_procent,
+    geom_wkt, nod_start, nod_end, oneway)."""
     conn = obtine_conexiune()
     cur = conn.cursor()
-    cur.execute("SELECT id, osm_id, nume_strada, tip_drum, lungime_m, panta_procent, ST_AsText(geom) FROM retea_stradala;")
+    cur.execute(
+        "SELECT id, osm_id, nume_strada, tip_drum, lungime_m, panta_procent, ST_AsText(geom), "
+        "nod_start, nod_end, oneway FROM retea_stradala;"
+    )
     rezultate = cur.fetchall()
     cur.close()
     conn.close()
@@ -50,4 +55,4 @@ def actualizeaza_cluster_adresa(adresa_id, cluster_id):
     )
     conn.commit()
     cur.close()
-    conn.close()
+    conn.close()

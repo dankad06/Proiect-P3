@@ -12,4 +12,4 @@ def obtine_conexiune():
         return conn
     except Exception as e:
         print(f"Eroare la conectarea cu baza de date: {e}")
-        raise
+        raise

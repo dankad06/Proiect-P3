@@ -1,6 +1,7 @@
 from baza_date.conexiune import obtine_conexiune
 
 def gaseste_cel_mai_apropiat_depozit(lat, lon):
+    """Returnează (id, nume, distanta_metri, lat, lon) sau None dacă nu există depozite."""
     conn = obtine_conexiune()
     cur = conn.cursor()
     
@@ -8,7 +9,9 @@ def gaseste_cel_mai_apropiat_depozit(lat, lon):
         SELECT 
             id, 
             nume, 
-            ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography) AS distanta_metri
+            ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography) AS distanta_metri,
+            ST_Y(geom) AS lat,
+            ST_X(geom) AS lon
         FROM depozite
         ORDER BY geom <-> ST_SetSRID(ST_MakePoint(%s, %s), 4326)
         LIMIT 1;
@@ -59,4 +62,4 @@ def gaseste_cel_mai_apropiat_segment_drum(lat, lon):
     
     cur.close()
     conn.close()
-    return rezultat
+    return rezultat
