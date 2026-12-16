@@ -54,8 +54,8 @@ def rutare() -> Rutare:
 
 def grupare() -> Grupare:
     """Modulul 3 · ml/ — clustering K-Means / DBSCAN pe adresele de livrare."""
-    # from ml.clustering import GrupareKMeans
-    # return GrupareKMeans()
+    from ml.clustering import GrupareKMeans
+    return GrupareKMeans()
     return GrupareDemo()
 
 
