@@ -8,3 +8,6 @@ numpy
 shapely>=2.0
 # Datele reale din PostGIS (modulul 1). Fără el, sau fără baza pornită, aplicația rulează pe date demo.
 psycopg2-binary>=2.9
+
+scikit-learn
+rasterio
