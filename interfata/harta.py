@@ -523,7 +523,10 @@ html, body { background: transparent !important; }
 .leaflet-control-attribution a { color: #6e6e73 !important; text-decoration: none; }
 .leaflet-control-attribution svg { display: none !important; }
 .eticheta-sticla { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
-  border-radius: 13px; padding: 4px 10px; font-size: 12px; font-weight: 600; transform: translate(-50%, -50%); }
+  border-radius: 13px; padding: 4px 10px; font-size: 12px; font-weight: 600;
+  /* stă deasupra celei mai nordice opriri a zonei (marginea de jos la 16 px de centrul ei), deci nu acoperă
+     nicio oprire a zonei; decalajul e în transform, fiindcă margin-top pe un inline-flex nu-l mută */
+  transform: translate(-50%, calc(-100% - 16px)); }
 .eticheta-sticla i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 .oprire { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #fff; color: #fff;
   font: 700 10px/20px "Segoe UI", sans-serif; text-align: center; box-shadow: 0 2px 6px rgba(0,0,0,0.25); }
@@ -642,7 +645,8 @@ def genereaza_html(depozite: list[Depozit], plan: Planificare | None, zona_activ
             if len(hull) >= 3:
                 folium.Polygon(hull, color=culoare, weight=0, fill=True, fill_opacity=opacitate(zona.id, 0.14),
                                class_name=f"zz {_clasa_zona(zona.id)}",
-                               tooltip=f"<b>Zona {escape(zona.id)}</b><br>{len(zona.id_comenzi)} comenzi · un curier").add_to(harta)
+                               # fără tooltip: suprafața e mare și îl deschidea oriunde treceai cu mouse-ul
+                               interactive=False).add_to(harta)
             ruta = plan.rute.get(zona.id)
             if ruta:
                 folium.PolyLine(ruta.puncte, color="white", weight=8, opacity=opacitate(zona.id, 0.95),
@@ -654,7 +658,7 @@ def genereaza_html(depozite: list[Depozit], plan: Planificare | None, zona_activ
             if hull:
                 top = max(hull, key=lambda h: h[0])
                 folium.Marker(top, z_index_offset=2000, icon=folium.DivIcon(
-                    html=f'<div class="eticheta-sticla zz {_clasa_zona(zona.id)}" style="margin-top:-32px"><i style="background:{culoare}"></i>'
+                    html=f'<div class="eticheta-sticla zz {_clasa_zona(zona.id)}"><i style="background:{culoare}"></i>'
                          f'Zona {escape(zona.id)} · {len(zona.id_comenzi)}</div>',
                     icon_size=(0, 0))).add_to(harta)
         for c in plan.comenzi:
