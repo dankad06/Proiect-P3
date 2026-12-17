@@ -1,0 +1,9 @@
+networkx>=3.0
+geopandas>=0.14
+shapely>=2.0
+numpy
+pyproj
+pytest
+# doar dacă citiți direct din PostGIS:
+sqlalchemy
+psycopg2-binary
