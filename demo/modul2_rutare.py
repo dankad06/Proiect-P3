@@ -10,7 +10,7 @@ import time
 
 from demo.comun import IESIRE, date_livrare, deschide, titlu
 
-from grafuri.graf_nou.mapview import save_map
+from grafuri.routing.mapview import save_map
 from grafuri.rutare import RutareAStar
 
 NR_ADRESE = 8        # câte adrese primește curierul din demo
@@ -37,7 +37,7 @@ def main():
 
     ruta = rezultate["senin"]
     dupa_id = {c.id: c for c in comenzi}
-    titlu("3. Ordinea livrărilor (A* între opriri, cost = distanță × pantă × vreme)")
+    titlu("3. Ordinea livrărilor (A* între opriri, cost = distanță + urcare × vreme, ordine cu 2-opt)")
     print(f"  0. {depozit.nume} (plecare)")
     for i, cid in enumerate(ruta.ordine_comenzi, 1):
         print(f"  {i}. {dupa_id[cid].destinatie}")

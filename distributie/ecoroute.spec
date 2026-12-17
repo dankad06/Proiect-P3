@@ -37,9 +37,7 @@ a = Analysis(
         "baza_date", "baza_date.conexiune", "baza_date.interogare", "baza_date.functii_spatiale",
         "baza_date.sursa_postgis",
         # modulul 2 · graful străzilor și A*
-        "grafuri.rutare", "grafuri.graf_nou.osm_loader", "grafuri.graf_nou.geo", "grafuri.graf_nou.elevation",
-        "grafuri.DEMO_Programare_3.astar", "grafuri.DEMO_Programare_3.cost",
-        "grafuri.DEMO_Programare_3.multistop", "grafuri.DEMO_Programare_3.graph_builder",
+        "grafuri.rutare", *collect_submodules("grafuri.routing"),
         "networkx", "shapely",
         # modulul 3 · K-Means și DEM
         "ml.clustering", "sklearn.cluster",

@@ -4,9 +4,9 @@ Primește un depozit și o listă de adrese, găsește cel mai bun traseu cu A*
 (depozit -> toate adresele -> înapoi la depozit) și scrie harta.
 
 Exemple:
-    python ruta.py --cerere cerere_exemplu.json
-    python ruta.py --cerere cerere_exemplu.json --meteo ploaie --dem dem.tif
-    python ruta.py --cerere cerere_exemplu.json --fara-intoarcere --json rezultat.json
+    python grafuri/ruta.py --cerere grafuri/cerere_exemplu.json
+    python grafuri/ruta.py --cerere grafuri/cerere_exemplu.json --meteo ploaie --dem dem.tif
+    python grafuri/ruta.py --cerere grafuri/cerere_exemplu.json --fara-intoarcere --json rezultat.json
 
 cerere.json:
     {"depozit": {"nume": "Depozit Central", "lat": 45.7537, "lon": 21.2257},
@@ -14,10 +14,13 @@ cerere.json:
 """
 import argparse
 import json
+import os
 import sys
 import time
 
-from routing import DEFAULT_K, build_osm_graph, parse_weather, plan_delivery, save_map
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # găsește pachetul routing/
+
+from routing import ASCENT_THRESHOLD_M, DEFAULT_K, build_osm_graph, parse_weather, plan_delivery, save_map
 
 
 def main(argv=None):
@@ -29,6 +32,8 @@ def main(argv=None):
                    help="senin | ceata | burnita | ploaie | furtuna | ninsoare | un număr >= 1")
     p.add_argument("--k", type=float, default=DEFAULT_K, help="cât penalizează urcarea (implicit 0.15)")
     p.add_argument("--viteza", type=float, default=15.0, help="viteza medie, km/h (implicit 15)")
+    p.add_argument("--prag-urcare", type=float, default=ASCENT_THRESHOLD_M,
+                   help="urcarea se numără doar după o creștere de cel puțin atâția metri (implicit 3)")
     p.add_argument("--serviciu", type=float, default=2.0, help="minute pierdute la fiecare adresă")
     p.add_argument("--metoda", choices=["astar", "dijkstra"], default="astar",
                    help="cum se calculează matricea de costuri (dijkstra e mai rapid pe multe adrese)")
@@ -54,7 +59,7 @@ def main(argv=None):
 
     r = plan_delivery(G, cerere["depozit"], cerere["adrese"],
                       weather_factor=parse_weather(a.meteo), k=a.k, speed_kmh=a.viteza,
-                      service_min=a.serviciu, method=a.metoda,
+                      service_min=a.serviciu, method=a.metoda, ascent_threshold_m=a.prag_urcare,
                       return_to_depot=not a.fara_intoarcere)
 
     print("\nOrdinea livrărilor:")
@@ -64,7 +69,7 @@ def main(argv=None):
     if r["se_intoarce_la_depozit"]:
         print(f"  {len(r['ordine']) + 1}. {r['depozit']['nume']} (întoarcere)")
     print(f"\nDistanță totală: {r['distanta_km']:.2f} km")
-    print(f"Urcare totală:   {r['urcare_m']:.0f} m")
+    print(f"Urcare totală:   {r['urcare_m']:.0f} m (creșteri sub {a.prag_urcare:g} m ignorate)")
     print(f"Durată:          {r['durata_totala_min']:.0f} min "
           f"({r['durata_deplasare_min']:.0f} pe drum + {a.serviciu:g} min x {len(r['ordine'])} adrese)")
 

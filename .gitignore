@@ -11,3 +11,8 @@ distributie/generat/
 
 # hărțile generate de scripturile de demo
 demo/rezultate/
+
+# fișiere de sistem și de editor
+.DS_Store
+.idea/
+.Rhistory
