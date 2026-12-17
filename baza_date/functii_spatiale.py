@@ -12,8 +12,13 @@ def gaseste_cel_mai_apropiat_depozit(lat, lon):
             ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography) AS distanta_metri,
             ST_Y(geom) AS lat,
             ST_X(geom) AS lon
-        FROM depozite
-        ORDER BY geom <-> ST_SetSRID(ST_MakePoint(%s, %s), 4326)
+        FROM (
+            SELECT id, nume, geom
+            FROM depozite
+            ORDER BY geom <-> ST_SetSRID(ST_MakePoint(%s, %s), 4326)
+            LIMIT 5
+        ) AS candidati
+        ORDER BY distanta_metri ASC
         LIMIT 1;
     """
     cur.execute(query, (lon, lat, lon, lat))
@@ -30,9 +35,14 @@ def aloca_depozite_pentru_toate_adresele():
     query = """
         UPDATE adrese_livrare a
         SET depozit_alocat_id = (
-            SELECT d.id
-            FROM depozite d
-            ORDER BY d.geom <-> a.geom
+            SELECT c.id
+            FROM (
+                SELECT d.id, d.geom
+                FROM depozite d
+                ORDER BY d.geom <-> a.geom
+                LIMIT 5
+            ) AS c
+            ORDER BY ST_Distance(c.geom::geography, a.geom::geography) ASC
             LIMIT 1
         );
     """
@@ -62,4 +72,4 @@ def gaseste_cel_mai_apropiat_segment_drum(lat, lon):
     
     cur.close()
     conn.close()
-    return rezultat
+    return rezultat
