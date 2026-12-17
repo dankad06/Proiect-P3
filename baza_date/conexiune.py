@@ -6,7 +6,7 @@ def obtine_conexiune():
             host="localhost",
             database="curierat_db",  # Pune numele bazei de date create de tine în pgAdmin
             user="postgres",
-            password="potra",    # Pune parola ta de la PostgreSQL
+            password="1234",    # Pune parola ta de la PostgreSQL
             port="5432"
         )
         return conn
