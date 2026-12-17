@@ -140,5 +140,9 @@ def insereaza_date_test():
 
 
 if __name__ == "__main__":
+    from baza_date.functii_spatiale import aloca_depozite_pentru_toate_adresele
+
     ruleaza_schema()
     insereaza_date_test()
+    # fără alocare, fiecare depozit ar avea 0 comenzi în aplicație
+    aloca_depozite_pentru_toate_adresele()

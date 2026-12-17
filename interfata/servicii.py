@@ -1,9 +1,9 @@
 """PANOUL DE CONEXIUNI · aici se leagă modulele echipei de interfață.
 
-Fiecare funcție întoarce implementarea folosită de aplicație. Modulul 3 întoarce încă
-placeholder-ul din `placeholder.py`. Modulele 1 și 2 sunt deja pregătite: folosesc
-`SursaPostGIS` din `baza_date/interogare.py` și `RutareAStar` din `grafuri/rutare.py`
-când acestea merg, altfel aplicația rămâne pe demo.
+Fiecare funcție întoarce implementarea folosită de aplicație: `SursaPostGIS` din
+`baza_date/sursa_postgis.py`, `RutareAStar` din `grafuri/rutare.py` și `GrupareKMeans` din
+`ml/clustering.py`. Dacă un modul nu merge (lipsește o bibliotecă, baza nu răspunde), aplicația
+folosește placeholder-ul din `placeholder.py` și scrie motivul în consolă.
 Când modulul tău e gata:
 
   1. scrie o clasă (în folderul tău) cu metodele din `contracte.py`;
@@ -28,7 +28,7 @@ def sursa_date() -> SursaDate:
     nu răspunde sau baza e goală, aplicația merge mai departe pe datele demo.
     """
     try:
-        from baza_date.interogare import SursaPostGIS
+        from baza_date.sursa_postgis import SursaPostGIS
         sursa = SursaPostGIS()
         if not sursa.depozite():
             raise RuntimeError("baza de date nu are depozite; rulează: python -m baza_date.initializare_db")
@@ -53,10 +53,17 @@ def rutare() -> Rutare:
 
 
 def grupare() -> Grupare:
-    """Modulul 3 · ml/ — clustering K-Means / DBSCAN pe adresele de livrare."""
-    from ml.clustering import GrupareKMeans
-    return GrupareKMeans()
-    return GrupareDemo()
+    """Modulul 3 · ml/ — clustering K-Means / DBSCAN pe adresele de livrare.
+
+    Folosește `GrupareKMeans` din `ml/clustering.py`. Dacă modulul nu se poate importa
+    (de exemplu lipsește scikit-learn), aplicația merge mai departe cu gruparea demo.
+    """
+    try:
+        from ml.clustering import GrupareKMeans
+        return GrupareKMeans()
+    except Exception as exc:
+        print(f"[Modul 3] Folosesc gruparea demo ({type(exc).__name__}: {exc})", file=sys.stderr)
+        return GrupareDemo()
 
 
 def este_demo(implementare: object) -> bool:

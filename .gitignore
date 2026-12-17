@@ -8,3 +8,6 @@ venv/
 distributie/build/
 distributie/dist/
 distributie/generat/
+
+# hărțile generate de scripturile de demo
+demo/rezultate/

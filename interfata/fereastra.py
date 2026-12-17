@@ -56,6 +56,8 @@ def _goleste(layout: W.QLayout):
     while layout.count():
         element = layout.takeAt(0)
         if element.widget():
+            # ascuns imediat: până la ștergerea efectivă (deleteLater) nu se mai desenează peste cele noi
+            element.widget().hide()
             element.widget().deleteLater()
         elif element.layout():
             _goleste(element.layout())

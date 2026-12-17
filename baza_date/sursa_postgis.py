@@ -9,11 +9,14 @@ from interfata.contracte import Depozit, Comanda
 
 
 def _depozit_din_rand(id_, nume, lat, lon):
-    return Depozit(id=id_, nume=nume, lat=lat, lon=lon)
+    # ID-urile sunt text în contract (apar în selector, pe hartă și în tabele)
+    return Depozit(id=str(id_), nume=nume, lat=float(lat), lon=float(lon))
 
 
-def _comanda_din_rand(id_, adresa_text, lat, lon, cluster_id):
-    return Comanda(id=id_, adresa=adresa_text, lat=lat, lon=lon, cluster_id=cluster_id)
+def _comanda_din_rand(id_, adresa_text, lat, lon, cluster_id, id_depozit):
+    # `cluster_id` rămâne în bază; zonele din aplicație le face gruparea (modulul 3) la cerere.
+    return Comanda(id=str(id_), destinatie=adresa_text or f"Adresa {id_}", lat=float(lat), lon=float(lon),
+                   id_depozit=str(id_depozit), stare="alocata")
 
 
 class SursaPostGIS:
@@ -23,7 +26,7 @@ class SursaPostGIS:
 
     def comenzi(self, id_depozit):
         """Comenzile alocate unui depozit, ca listă de Comanda."""
-        return [_comanda_din_rand(*rand) for rand in obtine_adrese_dupa_depozit(id_depozit)]
+        return [_comanda_din_rand(*rand, id_depozit) for rand in obtine_adrese_dupa_depozit(int(id_depozit))]
 
     def depozit_cel_mai_apropiat(self, lat, lon):
         """Cel mai apropiat depozit de punctul (lat, lon), ca Depozit (None dacă nu există depozite)."""

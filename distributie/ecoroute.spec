@@ -6,7 +6,7 @@
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 AICI = Path(SPECPATH)
 RADACINA = AICI.parent
@@ -15,8 +15,12 @@ NUME = "EcoRoute Dispatcher"
 
 date = [
     (str(RADACINA / "interfata" / "assets"), "interfata/assets"),
-    # străzile OSM salvate de modulul 1: fundalul hărții offline
+    # străzile OSM salvate de modulul 1: fundalul hărții offline și graful de rutare (modulul 2)
     (str(RADACINA / "baza_date" / "cache_osm.json"), "baza_date"),
+    # DEM-ul Timișoarei (modulul 3): pantele străzilor și profilul de altitudine al rutelor
+    (str(RADACINA / "ml" / "data" / "dem_timisoara.tif"), "ml/data"),
+    # datele GDAL/PROJ de care are nevoie rasterio ca să citească DEM-ul
+    *collect_data_files("rasterio"),
     # șabloanele HTML/JS folosite de folium la generarea hărții interactive
     *collect_data_files("folium"),
     *collect_data_files("branca"),
@@ -27,8 +31,21 @@ a = Analysis(
     [str(AICI / "lansare.py")],
     pathex=[str(RADACINA)],
     datas=date,
-    # importate doar în interiorul funcțiilor din servicii.py, deci PyInstaller nu le vede singur
-    hiddenimports=["baza_date", "baza_date.conexiune", "baza_date.interogare", "baza_date.functii_spatiale"],
+    # importate în interiorul funcțiilor din servicii.py sau cu import_module, deci PyInstaller nu le vede singur
+    hiddenimports=[
+        # modulul 1 · PostGIS
+        "baza_date", "baza_date.conexiune", "baza_date.interogare", "baza_date.functii_spatiale",
+        "baza_date.sursa_postgis",
+        # modulul 2 · graful străzilor și A*
+        "grafuri.rutare", "grafuri.graf_nou.osm_loader", "grafuri.graf_nou.geo", "grafuri.graf_nou.elevation",
+        "grafuri.DEMO_Programare_3.astar", "grafuri.DEMO_Programare_3.cost",
+        "grafuri.DEMO_Programare_3.multistop", "grafuri.DEMO_Programare_3.graph_builder",
+        "networkx", "shapely",
+        # modulul 3 · K-Means și DEM
+        "ml.clustering", "sklearn.cluster",
+        # rasterio își încarcă singur submodulele (ex. rasterio.serde), deci le luăm pe toate
+        *collect_submodules("rasterio"),
+    ],
     excludes=["tkinter", "matplotlib", "IPython", "pytest"],
     noarchive=False,
 )
