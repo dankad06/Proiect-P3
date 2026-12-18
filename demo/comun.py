@@ -39,6 +39,48 @@ def date_livrare():
 
 
 def deschide(cale: Path, deschide_in_browser: bool = True):
+    """Deschide harta în browser, de pe http://127.0.0.1, nu ca fișier.
+
+    Serverul de tile-uri OpenStreetMap refuză cererile fără antetul Referer și desenează
+    „Access blocked” peste hartă. O pagină deschisă ca file:///… nu trimite Referer, una servită
+    de pe http://127.0.0.1 trimite. Serverul local trăiește doar până browserul a luat pagina:
+    tile-urile vin apoi direct de la OpenStreetMap.
+    """
     print(f"\nHarta: {cale}")
-    if deschide_in_browser and "--fara-browser" not in sys.argv:
-        webbrowser.open(cale.as_uri())
+    if not deschide_in_browser or "--fara-browser" in sys.argv:
+        return
+    import functools
+    import time
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    luata = []
+
+    class Handler(SimpleHTTPRequestHandler):
+        def do_GET(self):
+            super().do_GET()
+            if self.path.lstrip("/").split("?")[0] == cale.name:
+                luata.append(True)
+
+        def log_message(self, *args):   # fără o linie în consolă la fiecare cerere
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=str(cale.parent)))
+    server.timeout = 0.5
+    url = f"http://127.0.0.1:{server.server_address[1]}/{cale.name}"
+    print(f"Se deschide în browser: {url}")
+    webbrowser.open(url)
+    limita = time.monotonic() + 60
+    while not luata and time.monotonic() < limita:
+        server.handle_request()
+    server.server_close()
+    if not luata:
+        print("[!] Browserul nu a cerut harta în 60 s. Rulează din nou: python -m demo.comun")
+
+
+if __name__ == "__main__":
+    # Redeschide hărțile deja generate, fără să mai rulezi scripturile de demo.
+    harti = sorted(IESIRE.glob("*.html"))
+    if not harti:
+        print(f"Nu există hărți în {IESIRE}. Rulează întâi: python -m demo.modul2_rutare / demo.modul3_ml")
+    for h in harti:
+        deschide(h)
