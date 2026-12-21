@@ -27,6 +27,20 @@ def format_nr(valoare: float, zecimale: int = 1) -> str:
     return f"{valoare:.{zecimale}f}".replace(".", ",")
 
 
+def cu_numar(n: int, singular: str, plural: str) -> str:
+    """„1 comandă”, „8 comenzi”, „29 de comenzi”."""
+    if n == 1:
+        return f"1 {singular}"
+    return f"{n} de {plural}" if n and (n % 100 == 0 or n % 100 >= 20) else f"{n} {plural}"
+
+
+def adresa_scurta(adresa: str) -> str:
+    """„Bulevardul Take Ionescu” → „Bd. Take Ionescu”, ca adresele să încapă în liste."""
+    for lung, scurt in (("Bulevardul ", "Bd. "), ("Strada ", "Str. "), ("Splaiul ", "Spl. "), ("Aleea ", "Al. ")):
+        adresa = adresa.replace(lung, scurt)
+    return adresa
+
+
 def format_distanta(metri: float) -> str:
     return f"{metri:.0f} m" if metri < 1000 else format_km(metri)
 
@@ -95,5 +109,3 @@ def salveaza(plan: Planificare, cale: str | Path) -> Path:
     else:
         cale.write_text(html, encoding="utf-8")
     return cale
-
-

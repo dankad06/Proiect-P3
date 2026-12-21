@@ -1,10 +1,11 @@
 PyQt6>=6.6,<7
-# Harta interactivă (opțional: fără ele aplicația folosește harta desenată local)
+# Refracția panourilor de sticlă și curbele de nivel ale hărții
+numpy
+# Al doilea strat de hartă, OpenStreetMap (opțional: fără ele rămâne doar harta desenată de aplicație)
 PyQt6-WebEngine>=6.6,<7
 folium>=0.15
 # Rutarea pe graf (modulul 2). Fără ele aplicația rulează cu rutarea demo.
 networkx>=3.0
-numpy
 shapely>=2.0
 # Datele reale din PostGIS (modulul 1). Fără el, sau fără baza pornită, aplicația rulează pe date demo.
 psycopg2-binary>=2.9

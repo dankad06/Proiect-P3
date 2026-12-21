@@ -8,7 +8,7 @@ Când modulul tău e gata:
 
   1. scrie o clasă (în folderul tău) cu metodele din `contracte.py`;
   2. înlocuiește linia `return ...Demo()` din funcția ta cu importul clasei tale;
-  3. pornește aplicația: eticheta modulului din bara laterală trece din „demo” în „conectat”.
+  3. pornește aplicația: butonul „Module” (stânga sus) arată modulul tău „conectat”, nu „date demo”.
 
 Nu modifica fereastra sau celelalte fișiere ale interfeței pentru asta.
 """

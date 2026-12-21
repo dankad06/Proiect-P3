@@ -2,22 +2,33 @@
 
 Aplicația desktop a dispecerului EcoSpeed Courier. Dispecerul alege un depozit, vede comenzile lui pe hartă, le grupează pe curieri (zone), generează câte o rută pentru fiecare zonă ținând cont de vreme și exportă fișa de livrare.
 
-![Ecranul „Hartă și rute” după apăsarea butonului Planifică (varianta cu harta offline, pe date demo)](assets/previzualizare.png)
+![Planul unui depozit: rutele pe harta Timișoarei și cronologia celor trei curieri](assets/previzualizare.png)
 
-### Design
+## Cum e gândită interfața
 
-Stil „liquid glass”: un fundal luminos cu pete de culoare difuze și suprafețe de sticlă translucide (carduri, bară laterală, bară de sus), cu reflexie sus și muchie luminoasă. Fontul este Segoe UI Variable, culoarea de accent este verdele EcoSpeed, iar zonele folosesc paleta de sistem Apple. Contrastul textului respectă WCAG AA (minimum 4,5:1). Câteva detalii de funcționare:
+Harta ocupă toată fereastra: străzile reale ale Timișoarei, desenate cu alb peste un gradient verde, cu curbele de nivel din DEM în fundal. Restul plutește deasupra, pe panouri de sticlă.
 
-- **Depozitul se alege din bara de sus** și rămâne același pe toate paginile.
-- **Sub 1320 px lățime, bara laterală rămâne doar cu iconițe**, ca harta să păstreze spațiul. Fereastra funcționează până la 1120 × 720.
-- **Mesajele apar ca o notificare scurtă jos pe centru**, nu într-o bară de stare.
-- **Un clic pe o zonă (în listă sau pe pagina „Zone de livrare”) o evidențiază pe hartă**: celelalte zone se estompează.
-- **Opririle sunt numerotate pe hartă** în ordinea livrării, după ce există rută.
-- **Tabelele, lista de zone și selectorul de curieri** se pot folosi și din tastatură.
-- **Animații:** paginile trec una în alta cu fade și alunecare, iar capsula din navigare alunecă la pagina aleasă. Butoanele lasă un „val” de lumină la clic, iar „Planifică” arată o rotiță cât rulează calculul. Cifrele din plăcuțe urcă până la valoarea nouă, profilul de altitudine se desenează de la stânga la dreapta, iar rutele se trasează pe hartă cu opririle apărând în ordinea livrării. Cardurile se ridică ușor la hover.
-- **Performanță:** umbrele sunt precalculate (`UmbraRapida`), tranzițiile rulează pe imagini ale paginilor, iar străzile hărții offline se desenează pe un fir separat. Animațiile rămân fluide și la scalare 175 %.
+- **Sticla e calculată din ce se află sub ea.** Fiecare panou ia bucata de hartă de dedesubt, o estompează și îi îndoaie marginea ca o lentilă ([`ui/sticla.py`](ui/sticla.py)). Când harta se mișcă, se mișcă și ce se vede prin panou.
+- **Un singur buton principal**, care arată mereu pasul următor: „Fă planul” (grupare și rute), apoi „Confirmă planul”, apoi „Exportă fișa de livrare”. Numărul de curieri se poate schimba oricând, iar planul se reface singur.
+- **Cronologia de jos** are un rând pentru fiecare curier: relieful traseului, opririle la ora estimată și ora întoarcerii. Dacă treci cu mouse-ul peste ea, vezi pe hartă unde e fiecare curier în acel moment.
+- **Un clic pe o zonă** (în listă, pe hartă sau în cronologie) o evidențiază și arată opririle ei cu orele. Al doilea clic sau `Esc` revine la toate zonele.
+- **Trei pagini:** Plan, Comenzi (tabel cu căutare și sortare) și Depozite (alegerea depozitului și cel mai apropiat depozit de un punct de pe hartă).
+- **Un al doilea strat de hartă**, Folium cu OpenStreetMap, se pornește din butonul cu straturi sau cu `Ctrl+M`.
 
-**Până când modulele 1, 2 și 3 sunt gata, aplicația rulează cu placeholdere** (date demo, grupare și rute simplificate). Astfel interfața poate fi testată cap-coadă de acum, iar fiecare coleg își leagă modulul schimbând **o singură funcție** din [`servicii.py`](servicii.py).
+Orele opririlor sunt estimate în [`orar.py`](orar.py): durata rutei întoarsă de modulul 2 se împarte pe traseu, proporțional cu distanța, plus timpul de predare la fiecare adresă. După confirmare, poziția curierilor de pe hartă e tot estimată din orar, nu vine de la un GPS.
+
+| Taste | Ce fac |
+| --- | --- |
+| `Ctrl+1`, `Ctrl+2`, `Ctrl+3` | Plan, Comenzi, Depozite |
+| `Ctrl+F` | caută în comenzi |
+| `Ctrl++`, `Ctrl+-`, `Ctrl+0` | mărește, micșorează, încadrează tot |
+| `Ctrl+M` | schimbă stratul de hartă |
+| `Esc` | înapoi la toate zonele |
+| `F11`, `Ctrl+Q` | ecran complet, ieșire |
+
+Fontul este Bahnschrift, inclus în Windows (literele indicatoarelor rutiere). Culorile zonelor au fost verificate ca să se deosebească între ele și pentru persoanele care nu disting bine culorile, iar fiecare zonă are și o literă.
+
+Fiecare modul al echipei se leagă printr-**o singură funcție** din [`servicii.py`](servicii.py). Dacă un modul nu poate porni (de exemplu baza de date e oprită), aplicația folosește în locul lui date demo din [`placeholder.py`](placeholder.py) și butonul „Module” din stânga sus arată asta.
 
 ## Pornire
 
@@ -34,7 +45,7 @@ Apoi, de fiecare dată:
 .\interfata\.venv\Scripts\python.exe -m interfata
 ```
 
-`PyQt6-WebEngine` și `folium` sunt pentru harta interactivă (fundal OpenStreetMap, estompat ca rutele să iasă în față). Dacă lipsesc, aplicația folosește automat o hartă desenată local, care merge și offline: desenează străzile reale ale Timișoarei din `baza_date/cache_osm.json` (cache-ul OSM al modulului 1). Vremea vine de la [Open-Meteo](https://open-meteo.com) (fără cheie API). Fără internet, panoul arată „offline”, iar rutele se calculează fără penalizare.
+Harta principală merge fără internet: străzile vin din `baza_date/cache_osm.json` (cache-ul OSM al modulului 1), iar relieful din `ml/data/dem_timisoara.tif`. `PyQt6-WebEngine` și `folium` sunt pentru stratul OpenStreetMap; dacă lipsesc, butonul lui nu apare. Vremea vine de la [Open-Meteo](https://open-meteo.com) (fără cheie API). Fără internet, aplicația spune că vremea e indisponibilă, iar rutele se calculează fără penalizare.
 
 ## Ce face fiecare fișier
 
@@ -44,10 +55,16 @@ Apoi, de fiecare dată:
 | [`servicii.py`](servicii.py) | **Panoul de conexiuni.** Aici alegi ce implementare folosește aplicația pentru modulele 1, 2, 3. |
 | [`placeholder.py`](placeholder.py) | Implementările demo folosite până la integrare. Nu le modificați, doar le înlocuiți în `servicii.py`. |
 | [`meteo.py`](meteo.py) | Clientul Open-Meteo și factorul de penalizare (ploaie ×1,2, ninsoare ×1,45, furtună ×1,6, vânt ≥ 25 km/h +0,1, sub 0 °C +0,1 pentru polei). |
-| [`harta.py`](harta.py) | Harta: Folium în `QWebEngineView` sau varianta offline desenată cu `QPainter` peste străzile OSM din cache. |
-| [`export.py`](export.py) | Fișa de livrare în HTML sau PDF. |
-| [`fereastra.py`](fereastra.py) | Fereastra și paginile ei. |
-| [`componente.py`](componente.py), [`assets/stil.qss`](assets/stil.qss) | Sistemul vizual: paleta, suprafețele de sticlă (`Sticla`, `Fundal`), capsule, indicatori, tabel, notificări. |
+| [`orar.py`](orar.py) | Din rută la ore: când ajunge curierul la fiecare oprire și unde se află la un moment dat. |
+| [`export.py`](export.py) | Fișa de livrare în HTML sau PDF și formatarea numerelor. |
+| [`fereastra.py`](fereastra.py) | Fereastra: ține starea aplicației, apelează modulele și așază panourile. |
+| [`ui/panouri.py`](ui/panouri.py) | Panourile: plan, comenzi, depozite, navigare, vreme, mesaje. |
+| [`ui/cronologie.py`](ui/cronologie.py) | Cronologia curierilor. |
+| [`ui/harta.py`](ui/harta.py), [`ui/geodate.py`](ui/geodate.py) | Harta desenată cu `QPainter` și datele ei (străzi OSM, curbe de nivel). |
+| [`ui/harta_web.py`](ui/harta_web.py) | Stratul Folium / OpenStreetMap și exportul hărții interactive. |
+| [`ui/sticla.py`](ui/sticla.py) | Efectul de sticlă: estompare, refracție la margine, umbre. |
+| [`ui/controale.py`](ui/controale.py), [`ui/tema.py`](ui/tema.py) | Butoane și câmpuri; culori, font, gradient, animații. |
+| [`ui/lucru.py`](ui/lucru.py) | Rularea modulelor pe fire separate, ca fereastra să nu înghețe. |
 | [`config.py`](config.py) | Centrul hărții (Timișoara), numărul implicit de curieri, culorile zonelor. |
 
 ## Cum îți legi modulul de meniu
@@ -57,22 +74,22 @@ Ai nevoie doar de [`contracte.py`](contracte.py) și [`servicii.py`](servicii.py
 1. **Scrie în folderul tău o clasă cu metodele cerute** (tabelul de mai jos). Nu e nevoie să moștenești nimic. Contează doar numele metodelor, parametrii și tipul rezultatului.
 2. **Întoarce obiectele din `interfata.contracte`.** Coordonatele sunt `(lat, lon)` în WGS84 (EPSG:4326). Distanțele sunt în metri, duratele în secunde.
 3. **În `servicii.py`, înlocuiește linia `return ...Demo()` cu clasa ta.** Liniile de import sunt deja scrise acolo, comentate.
-4. **Pornește aplicația.** În bara laterală, la „Stare module”, modulul tău trece din `demo` în `conectat`. Pagina **Module echipă** confirmă dacă clasa respectă contractul.
+4. **Pornește aplicația.** Apasă „Module”, în stânga sus: modulul tău apare „conectat” dacă totul e în regulă, „date demo” dacă s-a folosit placeholder-ul sau „nu respectă contractul” dacă lipsește o metodă.
 
-Dacă modulul tău ridică o excepție, aplicația nu se închide: apare un mesaj cu eroarea, iar bara de jos arată detaliile.
+Dacă modulul tău ridică o excepție, aplicația nu se închide: apare un mesaj cu eroarea, iar detaliile se scriu în consolă.
 
 | Modul | Funcția din `servicii.py` | Metode cerute | Unde apar în interfață |
 | --- | --- | --- | --- |
-| **1 · `baza_date/`** | `sursa_date()` | `depozite() -> list[Depozit]`<br>`comenzi(id_depozit) -> list[Comanda]`<br>`depozit_cel_mai_apropiat(lat, lon) -> Depozit \| None` | Selectorul de depozit, harta, tabelele de comenzi, pagina „Depozite” (inclusiv căutarea de proximitate) |
-| **2 · `grafuri/`** | `rutare()` | `calculeaza_ruta(depozit, comenzi, id_zona, factor_meteo) -> Ruta` | Traseele de pe hartă, cardul „Rută recomandată”, profilul de altitudine, ETA, fișa de livrare |
-| **3 · `ml/`** | `grupare()` | `grupeaza(comenzi, nr_curieri) -> list[Zona]` | Culorile și contururile zonelor, coloana „Zonă”, „Comenzi grupate” |
+| **1 · `baza_date/`** | `sursa_date()` | `depozite() -> list[Depozit]`<br>`comenzi(id_depozit) -> list[Comanda]`<br>`depozit_cel_mai_apropiat(lat, lon) -> Depozit \| None` | Titlul panoului (alegerea depozitului), harta, paginile Comenzi și Depozite (inclusiv cel mai apropiat depozit) |
+| **2 · `grafuri/`** | `rutare()` | `calculeaza_ruta(depozit, comenzi, id_zona, factor_meteo) -> Ruta` | Traseele de pe hartă, cronologia (relief și ore), detaliile zonei, fișa de livrare |
+| **3 · `ml/`** | `grupare()` | `grupeaza(comenzi, nr_curieri) -> list[Zona]` | Lista de zone, culorile și contururile de pe hartă, coloana „Zonă” |
 
 ### Exemplu (modulul 1)
 
-Pentru modulul 1, `servicii.py` e deja pregătit: caută clasa `SursaPostGIS` în `baza_date/interogare.py`. Dacă clasa nu există încă, lipsește `psycopg2`, PostgreSQL nu răspunde sau tabelul `depozite` e gol, aplicația rămâne pe datele demo și scrie motivul în consolă. Nu trebuie modificat nimic în `interfata/`, doar adăugată clasa, de exemplu (pe tabelele din `baza_date/schema.sql`):
+Modulul 1 e deja legat, prin clasa `SursaPostGIS` din `baza_date/sursa_postgis.py`. Dacă lipsește `psycopg2`, PostgreSQL nu răspunde sau tabelul `depozite` e gol, aplicația trece pe datele demo și scrie motivul în consolă. O clasă de acest fel arată, pe scurt, așa (pe tabelele din `baza_date/schema.sql`):
 
 ```python
-# baza_date/interogare.py
+# baza_date/sursa_postgis.py (simplificat)
 from interfata.contracte import Comanda, Depozit
 from baza_date.conexiune import obtine_conexiune
 
@@ -103,20 +120,3 @@ class SursaPostGIS:
 - **Modulul 2.** Primește comenzile unei singure zone și `factor_meteo` (1,0 = vreme bună). Întoarce `Ruta` cu `puncte` (polilinia completă pe străzi, de la depozit înapoi la depozit), `ordine_comenzi`, `distanta_m` și `durata_s` (cu penalizarea meteo inclusă). Câmpurile `urcare_m`, `panta_medie_pct` și `profil_altitudine` vin din panta DEM (modulul 3) și sunt opționale.
 - **Modulul 3.** Fiecare comandă trebuie să apară în exact o `Zona`. ID-urile zonelor sunt scurte (`"A"`, `"B"`, …), pentru că apar pe hartă și în tabele. Dacă folosiți DBSCAN și rămân puncte „zgomot”, puneți-le într-o zonă separată. Prelucrarea DEM cu Rasterio ajunge în interfață prin modulul 2 (`urcare_m`, `profil_altitudine`).
 - **Testare fără a modifica `servicii.py`.** Fereastra acceptă implementările și direct: `FereastraDispecerat(sursa=..., rutare=..., grupare=...)`.
-
-## Ce face aplicația acum
-
-| Funcție | Stare |
-| --- | --- |
-| Navigare: Hartă și rute, Comenzi, Depozite, Zone de livrare, Module echipă | gata |
-| Selectare depozit → comenzi → **Planifică** (grupare + rute) / **Grupează zone** / **Optimizează traseu** | gata, pe placeholdere |
-| Hartă interactivă cu depozite, comenzi colorate pe zone, contururi de zonă și rute | gata |
-| Vreme în timp real (Open-Meteo, reîmprospătată la 10 min) și penalizare transmisă rutării | gata |
-| Rută recomandată: durată, distanță, urcare, pantă medie, profil de altitudine; selectare pe zonă | gata |
-| Căutare „cel mai apropiat depozit” după coordonate | gata, pe placeholder |
-| Export fișă de livrare HTML / PDF | gata |
-| Date reale din PostGIS | pregătit în `servicii.py`, așteaptă clasa `SursaPostGIS` din modulul 1 |
-| A* pe graful stradal | legat prin `grafuri/rutare.py` (`RutareAStar`), așteaptă pachetul de rutare complet |
-| K-Means/DBSCAN | așteaptă modulul 3 |
-
-Operațiile modulelor (interogări, A*, clustering, API) rulează pe un fir separat, ca fereastra să nu înghețe.
