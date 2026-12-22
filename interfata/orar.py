@@ -10,6 +10,7 @@ from __future__ import annotations
 import bisect
 import math
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 from . import config
 from .contracte import Comanda, Ruta
@@ -22,6 +23,11 @@ def distanta_m(a: Punct, b: Punct) -> float:
     lat1, lon1, lat2, lon2 = map(math.radians, (*a, *b))
     h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
     return 2 * 6_371_000 * math.asin(math.sqrt(h))
+
+
+def ora(plecare: datetime, secunde: float = 0) -> str:
+    """Ora la `secunde` de la plecare, rotunjită la minut, ca să se potrivească mereu cu durata afișată."""
+    return f"{plecare.replace(second=0, microsecond=0) + timedelta(minutes=round(secunde / 60)):%H:%M}"
 
 
 @dataclass(frozen=True)

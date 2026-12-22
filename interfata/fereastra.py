@@ -27,6 +27,7 @@ from .ui.tema import Greutate
 Qt = QtCore.Qt
 PLAN, COMENZI, DEPOZITE = range(3)
 MARGINE, SUS, INALT_SUS = 16, 84, 52
+JOS = 24                  # sub panouri rămâne o fâșie pentru scară și „© OpenStreetMap”
 
 
 class FereastraDispecerat(W.QMainWindow):
@@ -193,17 +194,17 @@ class FereastraDispecerat(W.QMainWindow):
         vreme = self.vremea.latime()
         self.vremea.setGeometry(w - m - vreme, m, vreme, INALT_SUS)
 
-        loc = h - SUS - m
+        loc = h - SUS - JOS
         for panou in (self.panou_plan, self.panou_depozite):
             panou.setGeometry(m, SUS, LATIME, min(loc, panou.inaltime_dorita()))
         lat = min(w - 2 * m, 1080)
         self.panou_comenzi.setGeometry((w - lat) // 2, SUS, lat, loc)
         x, inalt = LATIME + 2 * m, self.cronologie.inaltime()
-        self.cronologie.setGeometry(x, h - m - inalt, w - x - m, inalt)
+        self.cronologie.setGeometry(x, h - JOS - inalt, w - x - m, inalt)
         self.controale.adjustSize()
         self.controale.move(w - m - self.controale.width(), SUS)
 
-        jos = inalt + 2 * m if self.pagina == PLAN and self.orare else m
+        jos = inalt + JOS + m if self.pagina == PLAN and self.orare else JOS
         margini = QtCore.QMargins(x, SUS - m, self.controale.width() + m, jos)
         for strat in (self.harta, self.web):
             if strat is not None:
@@ -538,9 +539,9 @@ class FereastraDispecerat(W.QMainWindow):
         try:
             if fel == "harta":
                 with open(cale, "w", encoding="utf-8") as fisier:
-                    fisier.write(harta_web.genereaza_html(StareHarta(plan=self.plan, orare=self.orare)))
+                    fisier.write(harta_web.genereaza_html(StareHarta(plan=self.plan, orare=self.orare), export=True))
             else:
-                export.salveaza(self.plan, cale)
+                export.salveaza(self.plan, cale, self.plecare)
         except Exception as exc:
             self._eroare("Fișierul nu s-a putut salva", exc)
             return

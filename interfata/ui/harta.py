@@ -19,7 +19,7 @@ from .tema import Greutate, culoare_zona, cu_alfa
 
 Qt = QtCore.Qt
 MARJA = 1.24            # cât de mare e imaginea cu străzi față de fereastră
-SCARA_MIN, SCARA_MAX = 0.03, 2.2       # px pe metru
+SCARA_MIN, SCARA_MAX = 0.075, 2.2       # px pe metru
 
 
 @dataclass
@@ -44,11 +44,55 @@ class StareHarta:
     apropiat: Depozit | None = None
 
 
+def vedere_pentru(xy: list[tuple[float, float]], w: float, h: float, liber: QtCore.QRectF) -> Vedere:
+    """Vederea în care toate punctele (metri) încap în dreptunghiul `liber` al unei suprafețe w × h."""
+    x0, x1 = min(q[0] for q in xy), max(q[0] for q in xy)
+    y0, y1 = min(q[1] for q in xy), max(q[1] for q in xy)
+    scara = min(max(liber.width(), 80) / max(x1 - x0, 500), max(liber.height(), 80) / max(y1 - y0, 500))
+    scara = max(SCARA_MIN, min(0.6, scara))
+    return Vedere((x0 + x1) / 2 + (w / 2 - liber.center().x()) / scara,
+                  (y0 + y1) / 2 + (h / 2 - liber.center().y()) / scara, scara)
+
+
 def _cu_varianta_mica(img: QtGui.QImage, w: float, h: float) -> dict[bool, QtGui.QImage]:
     """{fin: imagine}. Varianta mică (un pixel logic = un pixel) se folosește cât timp harta se mișcă."""
     mic = img.scaled(round(w), round(h), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
     mic.setDevicePixelRatio(1)
     return {True: img, False: mic}
+
+
+def picteaza_strazi(p: QtGui.QPainter, v: Vedere, w: float, h: float, tipar: bool = False):
+    """Străzile, pe o suprafață w × h cu originea în stânga sus. `tipar`: pentru fișa PDF, fără alei."""
+    f = geodate.fundal()
+    vizibil = QtCore.QRectF(v.x - w / 2 / v.scara, v.y - h / 2 / v.scara, w / v.scara, h / v.scara)
+    z = v.scara / 0.16
+    stil = [("alee", 0.34, 0.9 * min(2.0, z ** 0.6)), ("santier", 0.75, 1.8 * z ** 0.6), ("mica", 0.62, 1.7 * z ** 0.75),
+            ("medie", 0.80, 2.9 * z ** 0.75), ("mare", 0.92, 4.2 * z ** 0.7)]
+    p.save()
+    p.translate(w / 2, h / 2)
+    p.scale(v.scara, v.scara)
+    p.translate(-v.x, -v.y)
+    for clasa, alfa, latime in stil:
+        if clasa == "alee" and (v.scara < 0.09 or tipar):
+            continue
+        creion = _creion("#FFFFFF", 1.0 if tipar else alfa, latime, intrerupt=clasa == "santier")
+        if tipar:                       # la 1200 dpi un „pixel” nu se vede: grosimea se dă în metri
+            creion.setCosmetic(False)
+            creion.setWidthF(latime / v.scara)
+        p.setPen(creion)
+        for poligon, dreptunghi in f.strazi[clasa]:
+            if dreptunghi.intersects(vizibil):
+                p.drawPolyline(poligon)
+    p.restore()
+
+
+def _creion(culoare, alfa, latime_px, capat=Qt.PenCapStyle.RoundCap, intrerupt=False) -> QtGui.QPen:
+    c = QtGui.QPen(cu_alfa(culoare, alfa), latime_px, Qt.PenStyle.SolidLine, capat, Qt.PenJoinStyle.RoundJoin)
+    c.setCosmetic(True)       # grosime în pixeli, nu în metri
+    if intrerupt:
+        c.setCapStyle(Qt.PenCapStyle.FlatCap)
+        c.setDashPattern([2.5, 2.5])
+    return c
 
 
 def _deseneaza_strazi(v: Vedere, w: float, h: float, dpr: float) -> tuple[Vedere, float, float, dict]:
@@ -59,47 +103,60 @@ def _deseneaza_strazi(v: Vedere, w: float, h: float, dpr: float) -> tuple[Vedere
     img.fill(0)
     p = QtGui.QPainter(img)
     p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+    vizibil = QtCore.QRectF(v.x - w / 2 / v.scara, v.y - h / 2 / v.scara, w / v.scara, h / v.scara)
+    p.save()
     p.translate(w / 2, h / 2)
     p.scale(v.scara, v.scara)
     p.translate(-v.x, -v.y)
-    vizibil = QtCore.QRectF(v.x - w / 2 / v.scara, v.y - h / 2 / v.scara, w / v.scara, h / v.scara)
-
-    def creion(culoare, alfa, latime_px, capat=Qt.PenCapStyle.RoundCap):
-        c = QtGui.QPen(cu_alfa(culoare, alfa), latime_px, Qt.PenStyle.SolidLine, capat, Qt.PenJoinStyle.RoundJoin)
-        c.setCosmetic(True)       # grosime în pixeli, nu în metri
-        p.setPen(c)
-
     for poligon, dreptunghi, groasa in f.curbe:
         if dreptunghi.intersects(vizibil):
-            creion("#0B5B3E", 0.42 if groasa else 0.24, 1.4 if groasa else 1.0, Qt.PenCapStyle.FlatCap)
+            p.setPen(_creion("#0B5B3E", 0.42 if groasa else 0.24, 1.4 if groasa else 1.0, Qt.PenCapStyle.FlatCap))
             p.drawPolyline(poligon)
-
-    z = v.scara / 0.16
-    stil = [("alee", 0.34, 0.9 * min(2.0, z ** 0.6)), ("mica", 0.62, 1.7 * z ** 0.75),
-            ("medie", 0.80, 2.9 * z ** 0.75), ("mare", 0.92, 4.2 * z ** 0.7)]
-    for clasa, alfa, latime in stil:
-        if clasa == "alee" and v.scara < 0.09:
-            continue
-        creion("#FFFFFF", alfa, latime)
-        for poligon, dreptunghi in f.strazi[clasa]:
-            if dreptunghi.intersects(vizibil):
-                p.drawPolyline(poligon)
-
-    p.resetTransform()
+    p.restore()
+    picteaza_strazi(p, v, w, h)
     if v.scara >= 0.15:
         _scrie_strazi(p, f, v, w, h)
+    if f.zona:
+        _stinge_marginea(p, f.zona, v, w, h)
     p.end()
     return v, w, h, _cu_varianta_mica(img, w, h)
 
 
+def _stinge_marginea(p: QtGui.QPainter, zona: QtCore.QRectF, v: Vedere, w: float, h: float):
+    """Datele au o margine, dar orașul nu: pe ultimul kilometru străzile se topesc în gradient."""
+    x0, x1 = ((x - v.x) * v.scara + w / 2 for x in (zona.left(), zona.right()))
+    y0, y1 = ((y - v.y) * v.scara + h / 2 for y in (zona.top(), zona.bottom()))
+    lat = 1000 * v.scara
+    p.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_DestinationIn)
+    for a, b, orizontal in ((x0, x0 + lat, True), (x1, x1 - lat, True), (y0, y0 + lat, False), (y1, y1 - lat, False)):
+        g = QtGui.QLinearGradient(*((a, 0, b, 0) if orizontal else (0, a, 0, b)))
+        g.setColorAt(0, QtGui.QColor(0, 0, 0, 0))
+        g.setColorAt(1, QtGui.QColor(0, 0, 0, 255))
+        p.fillRect(QtCore.QRectF(0, 0, w, h), g)
+
+
 def _scrie_strazi(p: QtGui.QPainter, f: geodate.Fundal, v: Vedere, w: float, h: float):
-    """Numele străzilor, de-a lungul lor, acolo unde porțiunea e destul de dreaptă și de lungă."""
     scris = tema.font(11 if v.scara < 0.5 else 12)
     masura = QtGui.QFontMetricsF(scris)
+    for nume, mx, my, unghi in nume_strazi(f, v, w, h, masura):
+        p.save()
+        p.translate(mx, my)
+        p.rotate(unghi)
+        cale = QtGui.QPainterPath()
+        cale.addText(-masura.horizontalAdvance(nume) / 2, masura.capHeight() / 2, scris, nume)
+        p.strokePath(cale, QtGui.QPen(QtGui.QColor(238, 250, 236, 225), 3.2, Qt.PenStyle.SolidLine,
+                                      Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.fillPath(cale, cu_alfa(tema.CERNEALA_2, 0.95))
+        p.restore()
+
+
+def nume_strazi(f: geodate.Fundal, v: Vedere, w: float, h: float, masura: QtGui.QFontMetricsF):
+    """(nume, x, y, unghi) pentru străzile care au loc de nume: o porțiune destul de dreaptă și de lungă."""
     puse: list[tuple[str, float, float, float]] = []
-    p.setFont(scris)
     for nume, puncte in f.nume:
         ecran = [((x - v.x) * v.scara + w / 2, (y - v.y) * v.scara + h / 2) for x, y in puncte]
+        if not any(0 < x < w and 0 < y < h for x, y in ecran):
+            continue
         lat = masura.horizontalAdvance(nume)
         for a, b in _portiuni_drepte(ecran, lat + 10):
             mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
@@ -108,17 +165,8 @@ def _scrie_strazi(p: QtGui.QPainter, f: geodate.Fundal, v: Vedere, w: float, h: 
             if any(math.hypot(mx - x, my - y) < (320 if nume == n else (lat + l) / 2 + 8) for n, x, y, l in puse):
                 continue
             unghi = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
-            unghi = unghi - 180 if unghi > 90 else unghi + 180 if unghi < -90 else unghi
-            p.save()
-            p.translate(mx, my)
-            p.rotate(unghi)
-            cale = QtGui.QPainterPath()
-            cale.addText(-lat / 2, masura.capHeight() / 2, scris, nume)
-            p.strokePath(cale, QtGui.QPen(QtGui.QColor(238, 250, 236, 225), 3.2, Qt.PenStyle.SolidLine,
-                                          Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-            p.fillPath(cale, cu_alfa(tema.CERNEALA_2, 0.95))
-            p.restore()
             puse.append((nume, mx, my, lat))
+            yield nume, mx, my, unghi - 180 if unghi > 90 else unghi + 180 if unghi < -90 else unghi
 
 
 def _portiuni_drepte(linie: list[tuple[float, float]], lungime: float):
@@ -233,14 +281,8 @@ class Harta(W.QWidget):
         if not puncte or self.width() < 50:
             return
         xy = [geodate.in_plan(*pt) for pt in puncte]
-        x0, x1 = min(q[0] for q in xy), max(q[0] for q in xy)
-        y0, y1 = min(q[1] for q in xy), max(q[1] for q in xy)
         liber = QtCore.QRectF(self.rect().marginsRemoved(self.margini)).adjusted(34, 34, -34, -34)
-        scara = min(max(liber.width(), 80) / max(x1 - x0, 500), max(liber.height(), 80) / max(y1 - y0, 500))
-        scara = max(SCARA_MIN, min(0.6, scara))
-        tinta = Vedere((x0 + x1) / 2 + (self.width() / 2 - liber.center().x()) / scara,
-                       (y0 + y1) / 2 + (self.height() / 2 - liber.center().y()) / scara, scara)
-        self._muta(tinta, animat)
+        self._muta(vedere_pentru(xy, self.width(), self.height(), liber), animat)
 
     def mareste(self, factor: float, in_jurul: QtCore.QPointF | None = None, animat: bool = True):
         liber = QtCore.QRectF(self.rect().marginsRemoved(self.margini))
@@ -250,7 +292,15 @@ class Harta(W.QWidget):
         dx, dy = c.x() - self.width() / 2, c.y() - self.height() / 2
         self._muta(Vedere(baza.x + dx / baza.scara - dx / scara, baza.y + dy / baza.scara - dy / scara, scara), animat)
 
+    def _pe_oras(self, v: Vedere) -> Vedere:
+        """Centrul nu poate pleca în afara orașului: dincolo de el nu e nimic de văzut."""
+        zona = geodate.zona()
+        if zona is None:
+            return v
+        return Vedere(max(zona.left(), min(zona.right(), v.x)), max(zona.top(), min(zona.bottom(), v.y)), v.scara)
+
     def _muta(self, tinta: Vedere, animat: bool):
+        tinta = self._pe_oras(tinta)
         self._anim_vedere.stop()
         if animat and self.isVisible():
             self._zbor = (self.vedere, tinta)
@@ -528,7 +578,8 @@ class Harta(W.QWidget):
             if not mutat:
                 break
 
-    def _semn_depozit(self, p, pt, alfa):
+    @staticmethod
+    def _semn_depozit(p, pt, alfa):
         """Pătrat rotunjit cu acoperiș: se deosebește de opriri și prin formă, nu doar prin culoare."""
         r = QtCore.QRectF(pt.x() - 14, pt.y() - 14, 28, 28)
         p.setPen(QtGui.QPen(cu_alfa("#FFFFFF", alfa), 2.5))
@@ -576,23 +627,26 @@ class Harta(W.QWidget):
             self._nume(p, QtCore.QPointF(pt.x(), pt.y() + 32), d.nume)
 
     def _scara_si_sursa(self, p):
-        """Scara și mențiunea OpenStreetMap (cerută de licență), în colțurile zonei libere."""
-        liber = self.rect().marginsRemoved(self.margini)
-        if liber.width() < 260:
-            return
-        tinta = 110 / self.vedere.scara
+        """Scara și mențiunea OpenStreetMap (cerută de licență), pe fâșia de sub panouri, în colțurile ferestrei."""
+        tinta = 100 / self.vedere.scara
         pas = next((v for v in (50, 100, 200, 500, 1000, 2000, 5000) if v >= tinta * 0.6), 10000)
         lung = pas * self.vedere.scara
-        x, y = liber.left() + 18, liber.bottom() - 10
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(cu_alfa("#EAF7E4", 0.62))
-        p.drawRoundedRect(QtCore.QRectF(x - 9, y - 15, lung + 62, 24), 12, 12)
-        p.drawRoundedRect(QtCore.QRectF(liber.right() - 114, y - 15, 104, 24), 12, 12)
-        p.setPen(QtGui.QPen(QtGui.QColor(tema.CERNEALA), 1.6))
-        p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(*q) for q in ((x, y - 5), (x, y), (x + lung, y), (x + lung, y - 5))]))
-        tema.scrie(p, QtCore.QRectF(x + lung + 8, y - 13, 80, 18), f"{pas // 1000} km" if pas >= 1000 else f"{pas} m", 12)
-        if geodate.CACHE_OSM.exists():
-            tema.scrie(p, QtCore.QRectF(liber.right() - 218, y - 13, 200, 18), "© OpenStreetMap", 11, dreapta=True)
+        x, y = 22, self.height() - 8
+        for culoare, grosime in ((cu_alfa("#EAF7E4", 0.8), 4), (QtGui.QColor(tema.CERNEALA), 1.5)):
+            p.setPen(QtGui.QPen(culoare, grosime))
+            p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(*q) for q in
+                                            ((x, y - 5), (x, y), (x + lung, y), (x + lung, y - 5))]))
+        self._text_pe_harta(p, x + lung + 8, f"{pas // 1000} km" if pas >= 1000 else f"{pas} m")
+        self._text_pe_harta(p, self.width() - 22, "© OpenStreetMap", dreapta=True)
+
+    def _text_pe_harta(self, p, x: float, text: str, dreapta: bool = False):
+        """Text mic cu contur deschis, ca numele străzilor: se citește și când trece o stradă pe sub el."""
+        scris = tema.font(11, Greutate.DemiBold)
+        cale = QtGui.QPainterPath()
+        cale.addText(x - (QtGui.QFontMetricsF(scris).horizontalAdvance(text) if dreapta else 0), self.height() - 6, scris, text)
+        p.strokePath(cale, QtGui.QPen(cu_alfa("#EAF7E4", 0.8), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                                      Qt.PenJoinStyle.RoundJoin))
+        p.fillPath(cale, QtGui.QColor(tema.CERNEALA))
 
     # ------------------------------------------------------------ mouse
     def _oprire_la(self, pos):
@@ -627,8 +681,8 @@ class Harta(W.QWidget):
                 return
             self._a_tras = True
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
-            self.vedere = Vedere(self.vedere.x - d.x() / self.vedere.scara, self.vedere.y - d.y() / self.vedere.scara,
-                                 self.vedere.scara)
+            v = self.vedere
+            self.vedere = self._pe_oras(Vedere(v.x - d.x() / v.scara, v.y - d.y() / v.scara, v.scara))
             self._trage = pos
             self._amanare.start()
             self.redeseneaza()

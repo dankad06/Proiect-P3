@@ -6,12 +6,12 @@ dispecerul; restul se întâmplă în `interfata/fereastra.py`.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from .. import config
 from ..contracte import Comanda, Depozit, Planificare
 from ..export import adresa_scurta, cu_numar, format_durata, format_km, format_nr
-from ..orar import Orar
+from ..orar import Orar, ora
 from ..qt import QtCore, QtGui, QtWidgets as W, Signal
 from . import tema
 from .controale import Buton, Camp, Comutator, NumarCurieri, RandMeniu, _are_focus_vizibil, _CuFocus, _inel_focus
@@ -160,11 +160,9 @@ class ListaOpriri(W.QWidget):
     def arata(self, orar: Orar | None, comenzi: list[Comanda], culoare: str, plecare: datetime):
         self.culoare = culoare
         if orar:
-            def ora(s):
-                return f"{plecare + timedelta(seconds=s):%H:%M}"
-            self.randuri = ([("Pleacă din depozit", ora(0), None)]
-                            + [(adresa_scurta(o.comanda.destinatie), ora(o.ajunge_s), o.comanda.id) for o in orar.opriri]
-                            + [("Înapoi la depozit", ora(orar.durata_s), None)])
+            self.randuri = ([("Pleacă din depozit", ora(plecare), None)]
+                            + [(adresa_scurta(o.comanda.destinatie), ora(plecare, o.ajunge_s), o.comanda.id) for o in orar.opriri]
+                            + [("Înapoi la depozit", ora(plecare, orar.durata_s), None)])
         else:
             self.randuri = [(adresa_scurta(c.destinatie), "", c.id) for c in comenzi]
         self.setFixedHeight(self.RAND * len(self.randuri))
@@ -368,11 +366,11 @@ class PanouPlan(PanouStanga):
         text = cu_numar(n, "comandă de livrat", "comenzi de livrat")
         if not orare:
             return text + "."
-        intoarcere = plecare + timedelta(seconds=max(o.durata_s for o in orare.values()))
+        intoarcere = ora(plecare, max(o.durata_s for o in orare.values()))
         total = sum(r.distanta_m for r in plan.rute.values())
         if confirmat:
             text = f"Plan confirmat la {confirmat:%H:%M}. " + text
-        return f"{text}, {format_km(total)} în total. Ultimul curier se întoarce la {intoarcere:%H:%M}."
+        return f"{text}, {format_km(total)} în total. Ultimul curier se întoarce la {intoarcere}."
 
     def evidentiaza(self, oprire: str | None, deruleaza: bool = False):
         self.opriri.evidentiaza(oprire)
@@ -617,7 +615,7 @@ class PanouComenzi(Sticla):
             randuri.append((
                 c.id,
                 [str(c.id), c.destinatie, f"Zona {zona}" if zona else "", str(o.numar) if o else "",
-                 f"{plecare + timedelta(seconds=o.ajunge_s):%H:%M}" if o else "", STARI.get(c.stare, c.stare)],
+                 ora(plecare, o.ajunge_s) if o else "", STARI.get(c.stare, c.stare)],
                 [int(c.id) if str(c.id).isdigit() else str(c.id), c.destinatie, loc, o.numar if o else 999,
                  o.ajunge_s if o else 1e9, STARI.get(c.stare, c.stare)],
                 culoare_zona(i) if zona else None))

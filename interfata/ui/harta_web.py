@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .. import config
 from ..contracte import Planificare
-from ..export import format_durata, format_km
+from ..export import cu_numar, format_durata, format_km
 from ..qt import QtCore, QtGui, QtWebEngineWidgets, QtWidgets as W, Signal
 from . import tema
 from .harta import StareHarta
@@ -55,7 +55,7 @@ _JS = """
 let _nr = 0, _curieri = [];
 function anunta(t) { document.title = t + '|' + (++_nr); }
 function incadreaza(limite) {
-  const [st, sus, dr, jos] = MARGINI;
+  const [st, sus, dr, jos] = innerWidth > 640 ? MARGINI : [0, 0, 0, 0];
   HARTA.fitBounds(limite || LIMITE, {paddingTopLeft: [st + 34, sus + 34], paddingBottomRight: [dr + 34, jos + 34], maxZoom: 16});
 }
 function evidentiaza(z) {
@@ -87,6 +87,41 @@ window.addEventListener('load', () => {
   anunta('cadru');
 });
 """
+# Harta exportată nu mai are fereastra aplicației în jur: primește titlu, legendă și butoane de zoom.
+_CSS_EXPORT = """
+<style>
+.legenda { position: fixed; z-index: 9999; top: 16px; left: 16px; width: min(310px, calc(100vw - 32px)); max-height: calc(100vh - 60px);
+  overflow: auto; padding: 18px 12px 12px; border-radius: 26px; color: #07301F; font: 15px/1.4 Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif;
+  background: rgba(247, 253, 243, .8); backdrop-filter: blur(16px) saturate(1.3); border: 1px solid rgba(255, 255, 255, .9);
+  box-shadow: 0 14px 34px rgba(7, 48, 31, .2); }
+.legenda h1 { font-size: 23px; font-weight: 600; margin: 0 10px 2px; }
+.legenda p { margin: 0 10px 10px; color: #2B5341; }
+.legenda button { display: grid; grid-template-columns: 34px 1fr auto; gap: 0 10px; align-items: center; width: 100%; padding: 8px 10px; border: 0;
+  border-radius: 16px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.legenda button:hover, .legenda button[aria-pressed=true] { background: rgba(7, 48, 31, .09); }
+.legenda button:focus-visible { outline: 2px solid #07301F; }
+.legenda i { grid-row: span 2; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: #fff; font-style: normal;
+  font-weight: 600; font-size: 17px; }
+.legenda b { font-weight: 600; }
+.legenda small { grid-column: 2 / -1; font-size: 13.5px; color: #2B5341; }
+@media (max-width: 640px) { .legenda { top: auto; bottom: 26px; max-height: 38vh; } }
+</style>
+"""
+_JS_EXPORT = """
+const _titlu = document.title;
+let _aleasa = null;
+function alege(z) {
+  _aleasa = z === _aleasa ? null : z;
+  evidentiaza(_aleasa);
+  document.querySelectorAll('.legenda button').forEach(b => b.setAttribute('aria-pressed', b.dataset.zona === _aleasa));
+  incadreaza(_aleasa && ZONE[_aleasa]);
+}
+anunta = t => {
+  const [fel, zona] = t.split('|');
+  if (fel === 'zona') alege(zona); else if (fel === 'clic' && _aleasa) alege(null);
+};
+document.querySelectorAll('.legenda button').forEach(b => b.addEventListener('click', () => alege(b.dataset.zona)));
+"""
 _CASA = ('<svg width="16" height="16" viewBox="0 0 16 16" fill="#fff"><path d="M1 7.5L8 1l7 6.5h-2V14H3V7.5z"/></svg>')
 
 
@@ -105,13 +140,28 @@ def _clasa(id_zona) -> str:
     return "z-" + re.sub(r"[^A-Za-z0-9_-]", "_", str(id_zona))
 
 
-def genereaza_html(stare: StareHarta, margini=(0, 0, 0, 0)) -> str:
-    """Pagina Folium cu depozitele, rutele și opririle numerotate."""
+def _legenda(stare: StareHarta) -> str:
+    plan = stare.plan
+    total = sum(r.distanta_m for r in plan.rute.values())
+    randuri = []
+    for i, z in enumerate(plan.zone):
+        r = plan.rute.get(z.id)
+        randuri.append(f'<button data-zona="{_clasa(z.id)}" aria-pressed="false"><i style="background:{culoare_zona(i)}">'
+                       f'{escape(z.id)}</i><b>Zona {escape(z.id)}</b><b>{format_durata(r.durata_s) if r else ""}</b>'
+                       f'<small>{cu_numar(len(z.id_comenzi), "comandă", "comenzi")}'
+                       f'{", " + format_km(r.distanta_m) if r else ""}</small></button>')
+    return (f'<aside class="legenda"><h1>{escape(plan.depozit.nume)}</h1><p>'
+            f'{cu_numar(len(plan.comenzi), "comandă", "comenzi")}{", " + format_km(total) + " în total" if total else ""}</p>'
+            f'{"".join(randuri)}</aside>')
+
+
+def genereaza_html(stare: StareHarta, margini=(0, 0, 0, 0), export: bool = False) -> str:
+    """Pagina Folium cu depozitele, rutele și opririle numerotate. `export`: pagina de sine stătătoare."""
     import folium
 
     harta = folium.Map(location=config.CENTRU_HARTA, zoom_start=config.ZOOM_HARTA, tiles="OpenStreetMap",
-                       zoom_control=False)
-    harta.get_root().header.add_child(folium.Element(_CSS))
+                       zoom_control="bottomright" if export else False)
+    harta.get_root().header.add_child(folium.Element(_CSS + (_CSS_EXPORT if export else "")))
     limite: list[tuple[float, float]] = []
     plan = None if stare.mod_depozite else stare.plan
 
@@ -157,7 +207,18 @@ def genereaza_html(stare: StareHarta, margini=(0, 0, 0, 0)) -> str:
         limite.append((d.lat, d.lon))
     limite = limite or [config.CENTRU_HARTA]
     lats, lons = [q[0] for q in limite], [q[1] for q in limite]
-    js = (_JS.replace("HARTA", harta.get_name()).replace("MARGINI", json.dumps(list(margini)))
+    js = _JS
+    if export:
+        harta.get_root().header.add_child(folium.Element(f"<title>Rute, {escape(plan.depozit.nume)}</title>"))
+        harta.get_root().html.add_child(folium.Element(_legenda(stare)))
+        margini = (330, 0, 0, 0)
+        zone = {}
+        for z in plan.zone:
+            q = plan.rute[z.id].puncte if z.id in plan.rute else [(c.lat, c.lon) for c in plan.comenzi if c.id in z.id_comenzi]
+            zone[_clasa(z.id)] = [[min(a for a, _ in q), min(b for _, b in q)], [max(a for a, _ in q), max(b for _, b in q)]]
+        js = (js.replace("  HARTA.zoomControl && HARTA.zoomControl.remove();\n", "")
+              + _JS_EXPORT.replace("ZONE", json.dumps(zone)))
+    js = (js.replace("HARTA", harta.get_name()).replace("MARGINI", json.dumps(list(margini)))
           .replace("LIMITE", json.dumps([[min(lats), min(lons)], [max(lats), max(lons)]])))
     harta.get_root().script.add_child(folium.Element(js))
     return harta.get_root().render()

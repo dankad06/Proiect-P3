@@ -13,6 +13,8 @@ Harta ocupă toată fereastra: străzile reale ale Timișoarei, desenate cu alb 
 - **Cronologia de jos** are un rând pentru fiecare curier: relieful traseului, opririle la ora estimată și ora întoarcerii. Dacă treci cu mouse-ul peste ea, vezi pe hartă unde e fiecare curier în acel moment.
 - **Un clic pe o zonă** (în listă, pe hartă sau în cronologie) o evidențiază și arată opririle ei cu orele. Al doilea clic sau `Esc` revine la toate zonele.
 - **Trei pagini:** Plan, Comenzi (tabel cu căutare și sortare) și Depozite (alegerea depozitului și cel mai apropiat depozit de un punct de pe hartă).
+- **Trei exporturi:** fișa PDF (planul zilei și câte o pagină de semnat pentru fiecare curier), fișa HTML (pentru telefon, cu opriri de bifat și navigare la adresă) și harta interactivă Folium cu legendă.
+- **Străzile în lucru apar întrerupte.** Rutarea le ocolește, fiindcă pe acolo nu se poate trece.
 - **Un al doilea strat de hartă**, Folium cu OpenStreetMap, se pornește din butonul cu straturi sau cu `Ctrl+M`.
 
 Orele opririlor sunt estimate în [`orar.py`](orar.py): durata rutei întoarsă de modulul 2 se împarte pe traseu, proporțional cu distanța, plus timpul de predare la fiecare adresă. După confirmare, poziția curierilor de pe hartă e tot estimată din orar, nu vine de la un GPS.
@@ -26,7 +28,7 @@ Orele opririlor sunt estimate în [`orar.py`](orar.py): durata rutei întoarsă 
 | `Esc` | înapoi la toate zonele |
 | `F11`, `Ctrl+Q` | ecran complet, ieșire |
 
-Fontul este Bahnschrift, inclus în Windows (literele indicatoarelor rutiere). Culorile zonelor au fost verificate ca să se deosebească între ele și pentru persoanele care nu disting bine culorile, iar fiecare zonă are și o literă.
+Fontul este Bahnschrift, inclus în Windows (literele indicatoarelor rutiere). Culorile zonelor sunt tonuri de cerneală, alese să stea lângă verde, și au fost verificate ca să se deosebească între ele și pentru persoanele care nu disting bine culorile, iar fiecare zonă are și o literă.
 
 Fiecare modul al echipei se leagă printr-**o singură funcție** din [`servicii.py`](servicii.py). Dacă un modul nu poate porni (de exemplu baza de date e oprită), aplicația folosește în locul lui date demo din [`placeholder.py`](placeholder.py) și butonul „Module” din stânga sus arată asta.
 
@@ -45,7 +47,7 @@ Apoi, de fiecare dată:
 .\interfata\.venv\Scripts\python.exe -m interfata
 ```
 
-Harta principală merge fără internet: străzile vin din `baza_date/cache_osm.json` (cache-ul OSM al modulului 1), iar relieful din `ml/data/dem_timisoara.tif`. `PyQt6-WebEngine` și `folium` sunt pentru stratul OpenStreetMap; dacă lipsesc, butonul lui nu apare. Vremea vine de la [Open-Meteo](https://open-meteo.com) (fără cheie API). Fără internet, aplicația spune că vremea e indisponibilă, iar rutele se calculează fără penalizare.
+Harta principală merge fără internet: străzile întregului oraș sunt în `assets/strazi_timisoara.json.gz` (date OpenStreetMap, reîmprospătate cu `python -m interfata.actualizeaza_strazi`), iar relieful din `ml/data/dem_timisoara.tif`. `PyQt6-WebEngine` și `folium` sunt pentru stratul OpenStreetMap; dacă lipsesc, butonul lui nu apare. Vremea vine de la [Open-Meteo](https://open-meteo.com) (fără cheie API). Fără internet, aplicația spune că vremea e indisponibilă, iar rutele se calculează fără penalizare.
 
 ## Ce face fiecare fișier
 
@@ -56,11 +58,14 @@ Harta principală merge fără internet: străzile vin din `baza_date/cache_osm.
 | [`placeholder.py`](placeholder.py) | Implementările demo folosite până la integrare. Nu le modificați, doar le înlocuiți în `servicii.py`. |
 | [`meteo.py`](meteo.py) | Clientul Open-Meteo și factorul de penalizare (ploaie ×1,2, ninsoare ×1,45, furtună ×1,6, vânt ≥ 25 km/h +0,1, sub 0 °C +0,1 pentru polei). |
 | [`orar.py`](orar.py) | Din rută la ore: când ajunge curierul la fiecare oprire și unde se află la un moment dat. |
-| [`export.py`](export.py) | Fișa de livrare în HTML sau PDF și formatarea numerelor. |
+| [`export.py`](export.py) | Salvarea fișei de livrare și formatarea numerelor. |
+| [`fisa.py`](fisa.py), [`fisa_harta.py`](fisa_harta.py) | Datele și harta fișei, comune pentru PDF și HTML. |
+| [`fisa_pdf.py`](fisa_pdf.py), [`fisa_html.py`](fisa_html.py) | Cum arată fișa tipărită și cea pentru telefon. |
 | [`fereastra.py`](fereastra.py) | Fereastra: ține starea aplicației, apelează modulele și așază panourile. |
 | [`ui/panouri.py`](ui/panouri.py) | Panourile: plan, comenzi, depozite, navigare, vreme, mesaje. |
 | [`ui/cronologie.py`](ui/cronologie.py) | Cronologia curierilor. |
 | [`ui/harta.py`](ui/harta.py), [`ui/geodate.py`](ui/geodate.py) | Harta desenată cu `QPainter` și datele ei (străzi OSM, curbe de nivel). |
+| [`actualizeaza_strazi.py`](actualizeaza_strazi.py) | Descarcă din nou străzile orașului de pe OpenStreetMap (se rulează rar, de mână). |
 | [`ui/harta_web.py`](ui/harta_web.py) | Stratul Folium / OpenStreetMap și exportul hărții interactive. |
 | [`ui/sticla.py`](ui/sticla.py) | Efectul de sticlă: estompare, refracție la margine, umbre. |
 | [`ui/controale.py`](ui/controale.py), [`ui/tema.py`](ui/tema.py) | Butoane și câmpuri; culori, font, gradient, animații. |

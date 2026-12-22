@@ -6,10 +6,10 @@ curierul. Când treci cu mouse-ul (sau cu săgețile ← →), harta arată unde
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from ..export import adresa_scurta
-from ..orar import Orar
+from ..orar import Orar, ora
 from ..qt import QtCore, QtGui, Signal
 from . import tema
 from .sticla import Scena, Sticla
@@ -68,7 +68,7 @@ class Cronologie(Sticla):
         return max(0.0, min(self._total, (x - STANGA) / max(1, self.width() - STANGA - DREAPTA) * self._total))
 
     def ora(self, s: float) -> str:
-        return f"{self.plecare + timedelta(seconds=s):%H:%M}"
+        return ora(self.plecare, s)
 
     # ------------------------------------------------------------ desen
     def paintEvent(self, event):
